@@ -1,0 +1,6 @@
+{
+  "setup_commands": [
+    "(command -v mamba >/dev/null 2>&1 && mamba env create -f repo/RiNALMo/environment.yml -p ./env) || (command -v conda >/dev/null 2>&1 && conda env create -f repo/RiNALMo/environment.yml -p ./env) || (echo \"Warning: Neither mamba nor conda found, cannot create RiNALMo environment\" && exit 1)",
+    "./env/bin/pip install fastmcp loguru --ignore-installed"
+  ]
+}

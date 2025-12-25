@@ -1,0 +1,28 @@
+{
+  "_description": "Configuration for RNA embeddings extraction",
+  "_source": "Extracted from examples/scripts/1_basic_embeddings.py",
+
+  "model": {
+    "name": "giga-v1",
+    "device": "auto"
+  },
+
+  "processing": {
+    "batch_size": 8,
+    "use_amp": true,
+    "include_cls_token": true,
+    "include_token_embeddings": true
+  },
+
+  "output": {
+    "format": "npz",
+    "include_metadata": true,
+    "save_tokens": true,
+    "embedding_stats": true
+  },
+
+  "analysis": {
+    "calculate_similarity": false,
+    "similarity_metric": "cosine"
+  }
+}

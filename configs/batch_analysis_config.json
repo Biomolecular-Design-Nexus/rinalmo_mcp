@@ -1,0 +1,52 @@
+{
+  "_description": "Configuration for batch RNA analysis",
+  "_source": "Extracted from examples/scripts/7_run_with_demo_data.py",
+
+  "model": {
+    "name": "giga-v1",
+    "device": "auto"
+  },
+
+  "processing": {
+    "batch_size": 8,
+    "use_amp": true,
+    "max_sequences_per_file": 100,
+    "parallel_files": false
+  },
+
+  "tasks": {
+    "embeddings": true,
+    "secondary_structure": true,
+    "ncrna": true,
+    "splice_site": false,
+    "expression": false,
+    "ribosome_loading": false
+  },
+
+  "analysis": {
+    "similarity_analysis": true,
+    "diversity_analysis": true,
+    "sequence_features": true,
+    "length_distribution": true,
+    "gc_content_analysis": true
+  },
+
+  "file_handling": {
+    "supported_formats": ["fasta", "csv", "txt"],
+    "auto_detect_labels": true,
+    "skip_invalid_sequences": true
+  },
+
+  "output": {
+    "format": "npz",
+    "save_individual_results": true,
+    "summary_report": true,
+    "visualization": false
+  },
+
+  "performance": {
+    "memory_limit_mb": 8192,
+    "timeout_per_file_minutes": 10,
+    "error_handling": "continue"
+  }
+}

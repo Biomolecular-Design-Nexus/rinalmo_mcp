@@ -1,0 +1,50 @@
+{
+  "_description": "Configuration for RNA classification tasks",
+  "_source": "Extracted from examples/scripts/3_ncrna_classification.py, 4_splice_site_prediction.py",
+
+  "model": {
+    "name": "giga-v1",
+    "device": "auto"
+  },
+
+  "processing": {
+    "batch_size": 8,
+    "use_amp": true
+  },
+
+  "tasks": {
+    "ncrna": {
+      "enabled": true,
+      "num_classes": 5,
+      "class_names": ["tRNA", "rRNA", "miRNA", "lncRNA", "snoRNA"]
+    },
+    "splice_site": {
+      "enabled": true,
+      "num_classes": 2,
+      "class_names": ["non_splice", "splice_site"]
+    },
+    "expression": {
+      "enabled": false,
+      "output_type": "regression",
+      "target_range": [0.0, 10.0]
+    },
+    "ribosome_loading": {
+      "enabled": false,
+      "output_type": "regression",
+      "analyze_kozak": true
+    }
+  },
+
+  "output": {
+    "format": "npz",
+    "include_probabilities": true,
+    "include_confidence": true,
+    "save_features": false
+  },
+
+  "evaluation": {
+    "calculate_metrics": true,
+    "metrics": ["accuracy", "precision", "recall", "f1"],
+    "confusion_matrix": true
+  }
+}

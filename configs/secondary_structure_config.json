@@ -1,0 +1,32 @@
+{
+  "_description": "Configuration for RNA secondary structure prediction",
+  "_source": "Extracted from examples/scripts/2_secondary_structure.py",
+
+  "model": {
+    "name": "giga-v1",
+    "device": "auto"
+  },
+
+  "processing": {
+    "batch_size": 4,
+    "use_amp": true
+  },
+
+  "prediction": {
+    "thresholds": [0.3, 0.5, 0.7],
+    "include_contact_maps": true,
+    "contact_map_format": "full"
+  },
+
+  "output": {
+    "format": "npz",
+    "save_base_pairs": true,
+    "save_contact_matrices": true,
+    "include_probabilities": false
+  },
+
+  "analysis": {
+    "calculate_metrics": false,
+    "metrics_thresholds": [0.5]
+  }
+}

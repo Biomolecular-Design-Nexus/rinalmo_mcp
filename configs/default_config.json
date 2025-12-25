@@ -1,0 +1,27 @@
+{
+  "_description": "Default configuration for RiNALMo MCP scripts",
+  "_source": "Extracted from examples/ use cases",
+
+  "model": {
+    "name": "giga-v1",
+    "device": "auto",
+    "cache_model": true
+  },
+
+  "processing": {
+    "batch_size": 8,
+    "use_amp": true,
+    "max_sequence_length": 1024
+  },
+
+  "output": {
+    "format": "npz",
+    "save_metadata": true,
+    "include_sequences": true
+  },
+
+  "performance": {
+    "enable_gpu": true,
+    "memory_efficient": false
+  }
+}

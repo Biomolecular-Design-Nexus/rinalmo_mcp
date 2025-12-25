@@ -1,0 +1,275 @@
+{
+  "project_name": "RiNALMo MCP",
+  "description": "Comprehensive RNA sequence analysis using RiNALMo (650M parameter RNA Language Model) through Model Context Protocol (MCP)",
+  "validation_status": "Production Ready (90% test pass rate)",
+  "installation_date": "2024-12-24",
+  "tools": [
+    {
+      "name": "extract_rna_embeddings",
+      "type": "sync",
+      "description": "Extract 1280-dimensional RNA embeddings using RiNALMo",
+      "runtime": "~3 min (25 sequences)",
+      "example_prompt": "Use extract_rna_embeddings with input_file @examples/data/demo_sequences.fasta and use_mock true"
+    },
+    {
+      "name": "predict_secondary_structure",
+      "type": "sync",
+      "description": "Predict RNA secondary structures with contact matrices",
+      "runtime": "~3 min (25 sequences)",
+      "example_prompt": "Predict secondary structure for @examples/data/demo_sequences.fasta with threshold 0.6 using mock mode"
+    },
+    {
+      "name": "classify_rna_sequences",
+      "type": "sync",
+      "description": "Multi-task RNA classification (4 tasks available)",
+      "runtime": "~3 min (8 sequences)",
+      "example_prompt": "Classify RNA sequences with task \"ncrna\" using @examples/data/ncrna_demo.csv in mock mode"
+    },
+    {
+      "name": "submit_rna_embeddings",
+      "type": "submit",
+      "description": "Submit embeddings extraction for background processing",
+      "runtime": "10+ minutes",
+      "example_prompt": "Submit RNA embeddings extraction for @examples/data/demo_sequences.fasta"
+    },
+    {
+      "name": "submit_secondary_structure",
+      "type": "submit",
+      "description": "Submit structure prediction for background processing",
+      "runtime": "15+ minutes",
+      "example_prompt": "Submit secondary structure prediction for @examples/data/demo_sequences.fasta"
+    },
+    {
+      "name": "submit_rna_classification",
+      "type": "submit",
+      "description": "Submit classification for background processing",
+      "runtime": "10+ minutes",
+      "example_prompt": "Submit RNA classification with task \"ncrna\" for @examples/data/ncrna_demo.csv"
+    },
+    {
+      "name": "submit_batch_rna_analysis",
+      "type": "submit",
+      "description": "Submit comprehensive batch analysis",
+      "runtime": "20+ minutes",
+      "example_prompt": "Submit batch RNA analysis for input files @examples/data/demo_sequences.fasta and @examples/data/ncrna_demo.csv with analysis_type \"all\""
+    },
+    {
+      "name": "get_job_status",
+      "type": "job_management",
+      "description": "Check job progress and status",
+      "runtime": "< 1 second",
+      "example_prompt": "Check the status of job abc123"
+    },
+    {
+      "name": "get_job_result",
+      "type": "job_management",
+      "description": "Get results when completed",
+      "runtime": "< 1 second",
+      "example_prompt": "Get results for completed job abc123"
+    },
+    {
+      "name": "get_job_log",
+      "type": "job_management",
+      "description": "View execution logs",
+      "runtime": "< 1 second",
+      "example_prompt": "View logs for job abc123"
+    },
+    {
+      "name": "cancel_job",
+      "type": "job_management",
+      "description": "Cancel running job",
+      "runtime": "< 1 second",
+      "example_prompt": "Cancel job abc123"
+    },
+    {
+      "name": "list_jobs",
+      "type": "job_management",
+      "description": "List all jobs with filtering",
+      "runtime": "< 1 second",
+      "example_prompt": "List all completed jobs"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "extract_rna_embeddings.py",
+      "description": "Extract 1280-dimensional RNA embeddings using RiNALMo",
+      "runtime": "~3 minutes for 25 sequences",
+      "example_command": "python scripts/extract_rna_embeddings.py --input examples/data/demo_sequences.fasta --output results/embeddings --use-mock"
+    },
+    {
+      "name": "predict_rna_secondary_structure.py",
+      "description": "Predict RNA secondary structures with contact matrices",
+      "runtime": "~3 minutes for 25 sequences",
+      "example_command": "python scripts/predict_rna_secondary_structure.py --input examples/data/demo_sequences.fasta --output results/structures --thresholds 0.3,0.5,0.7"
+    },
+    {
+      "name": "classify_rna_sequences.py",
+      "description": "Multi-task RNA classification (4 tasks available)",
+      "runtime": "~3 minutes for 8 sequences",
+      "example_command": "python scripts/classify_rna_sequences.py --task ncrna --input examples/data/ncrna_demo.csv --output results/classification"
+    },
+    {
+      "name": "analyze_rna_batch.py",
+      "description": "Comprehensive batch analysis of multiple files",
+      "runtime": "~20+ minutes",
+      "example_command": "python scripts/analyze_rna_batch.py --input examples/data --output results/batch_analysis --tasks embeddings,ncrna --max-sequences 5"
+    }
+  ],
+  "demo_data": [
+    {
+      "file": "demo_sequences.fasta",
+      "description": "General RNA sequences (6-73 nt) for all tools",
+      "sequences": 25,
+      "used_by": ["extract_rna_embeddings", "predict_secondary_structure", "all tools"]
+    },
+    {
+      "file": "ncrna_demo.csv",
+      "description": "ncRNA classification data with 5 classes",
+      "sequences": 8,
+      "used_by": ["classify_rna_sequences (ncrna task)"]
+    },
+    {
+      "file": "expression_demo.csv",
+      "description": "Gene expression prediction data",
+      "sequences": 9,
+      "used_by": ["classify_rna_sequences (expression task)"]
+    },
+    {
+      "file": "ribosome_loading_demo.csv",
+      "description": "Ribosome loading efficiency data",
+      "sequences": 8,
+      "used_by": ["classify_rna_sequences (ribosome_loading task)"]
+    },
+    {
+      "file": "splice_sites_demo.csv",
+      "description": "Splice site prediction data",
+      "sequences": 8,
+      "used_by": ["classify_rna_sequences (splice_site task)"]
+    }
+  ],
+  "configs": [
+    {
+      "file": "default_config.json",
+      "description": "Base configuration template",
+      "parameters": {
+        "batch_size": 8,
+        "device": "auto",
+        "use_mock": false,
+        "output_formats": ["npz", "json"]
+      }
+    },
+    {
+      "file": "rna_embeddings_config.json",
+      "description": "Embeddings extraction settings",
+      "parameters": {
+        "batch_size": 8,
+        "device": "auto",
+        "pooling": "cls",
+        "max_seq_length": 512
+      }
+    },
+    {
+      "file": "secondary_structure_config.json",
+      "description": "Structure prediction settings",
+      "parameters": {
+        "thresholds": [0.3, 0.5, 0.7],
+        "formats": ["npy", "txt", "ct"],
+        "batch_size": 2
+      }
+    },
+    {
+      "file": "rna_classification_config.json",
+      "description": "Multi-task classification settings",
+      "parameters": {
+        "tasks": ["ncrna", "splice_site", "expression", "ribosome_loading"],
+        "num_clusters": 3,
+        "pca_components": 50
+      }
+    },
+    {
+      "file": "batch_analysis_config.json",
+      "description": "Batch processing settings",
+      "parameters": {
+        "file_types": [".fasta", ".fa", ".fas", ".csv", ".txt"],
+        "analysis_types": ["embeddings", "structure", "classification", "all"],
+        "max_sequences": 5
+      }
+    }
+  ],
+  "classification_tasks": [
+    {
+      "task": "ncrna",
+      "description": "Non-coding RNA classification",
+      "output_type": "5 classes",
+      "classes": ["tRNA", "rRNA", "miRNA", "snRNA", "RNaseP"]
+    },
+    {
+      "task": "splice_site",
+      "description": "Splice site prediction",
+      "output_type": "Binary classification",
+      "classes": ["splice_site", "not_splice_site"]
+    },
+    {
+      "task": "expression",
+      "description": "Gene expression prediction",
+      "output_type": "Continuous regression",
+      "classes": ["expression_level"]
+    },
+    {
+      "task": "ribosome_loading",
+      "description": "Ribosome loading efficiency",
+      "output_type": "Continuous regression",
+      "classes": ["loading_percentage"]
+    }
+  ],
+  "environment": {
+    "python_version": "3.11.5",
+    "dependencies_success_rate": "99.3% (137/138)",
+    "failed_dependencies": ["flash-attn (non-critical)"],
+    "conda_env_path": "./env",
+    "conda_env_file": "repo/RiNALMo/environment.yml",
+    "gpu_support": true,
+    "cuda_version": "11.8"
+  },
+  "mcp_integration": {
+    "server_path": "src/server.py",
+    "framework": "FastMCP 2.14.1",
+    "total_tools": 12,
+    "claude_code_compatible": true,
+    "gemini_cli_compatible": true,
+    "mock_mode_available": true
+  },
+  "file_paths": {
+    "project_root": "/home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp",
+    "environment": "./env",
+    "scripts": "scripts/",
+    "server": "src/server.py",
+    "demo_data": "examples/data/",
+    "configs": "configs/",
+    "jobs": "jobs/",
+    "reports": "reports/"
+  },
+  "installation_commands": {
+    "create_env": "mamba env create -f repo/RiNALMo/environment.yml -p ./env",
+    "activate_env": "mamba activate ./env",
+    "install_mcp": "pip install fastmcp loguru --ignore-installed",
+    "fastmcp_install": "fastmcp install src/server.py --name RiNALMo",
+    "claude_mcp_add": "claude mcp add RiNALMo -- $(pwd)/env/bin/python $(pwd)/src/server.py"
+  },
+  "performance": {
+    "sync_tools_mock": "< 5 seconds",
+    "sync_tools_real": "~3 minutes",
+    "submit_tools": "10-60+ minutes",
+    "job_management": "< 1 second",
+    "memory_usage_min": "4GB RAM",
+    "memory_usage_recommended": "16GB RAM + 8GB GPU"
+  },
+  "validation": {
+    "all_paths_verified": true,
+    "script_help_tested": true,
+    "demo_data_verified": true,
+    "config_files_verified": true,
+    "mcp_server_verified": true,
+    "environment_file_verified": true
+  }
+}

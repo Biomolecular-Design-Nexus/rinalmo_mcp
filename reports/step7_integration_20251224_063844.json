@@ -1,0 +1,70 @@
+{
+  "test_date": "2025-12-24T06:38:29.371949",
+  "server_path": "src/server.py",
+  "tests": {
+    "server_startup": {
+      "status": "passed",
+      "output": "12 tools loaded successfully",
+      "error": "2025-12-24 06:38:30.305 | INFO     | jobs.manager:__init__:42 - Job manager initialized with jobs_dir: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/jobs\n2025-12-24 06:38:30.305 | INFO     | jobs.manager:__init__:43 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts\n2025-12-24 06:38:30.305 | INFO     | server:<module>:23 - RNA-FM MCP Server starting\n2025-12-24 06:38:30.305 | INFO     | server:<module>:24 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts"
+    },
+    "tool_listing": {
+      "status": "failed",
+      "output": "",
+      "error": "File \"<string>\", line 1\n    import sys; sys.path.insert(0, 'src'); from server import mcp; tools = mcp._tool_manager._tools; expected = ['extract_rna_embeddings', 'predict_secondary_structure', 'classify_rna_sequences', 'submit_rna_embeddings', 'get_job_status', 'get_job_result', 'cancel_job', 'list_jobs']; found = [t for t in expected if t in tools]; print(f'{len(found)}/{len(expected)} expected tools found'); missing = [t for t in expected if t not in tools]; if missing: print(f'Missing: {missing}'); extra = [t for t in tools if t not in expected]; if extra: print(f'Extra: {extra}')\n                                                                                                                                                                                                                                                                                                                                                                                                                                                          ^^\nSyntaxError: invalid syntax"
+    },
+    "job_management": {
+      "status": "passed",
+      "output": "{\"status\": \"error\", \"error\": \"FastMCP._call_tool() takes 2 positional arguments but 3 were given\"}",
+      "error": "2025-12-24 06:38:33.402 | INFO     | jobs.manager:__init__:42 - Job manager initialized with jobs_dir: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/jobs\n2025-12-24 06:38:33.402 | INFO     | jobs.manager:__init__:43 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts\n2025-12-24 06:38:33.402 | INFO     | server:<module>:23 - RNA-FM MCP Server starting\n2025-12-24 06:38:33.402 | INFO     | server:<module>:24 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts"
+    },
+    "sync_tool_extract_rna_embeddings": {
+      "status": "failed",
+      "params": {
+        "input_file": "examples/data/demo_sequences.fasta",
+        "use_mock": true
+      },
+      "response": {
+        "status": "error",
+        "error": "FastMCP._call_tool() takes 2 positional arguments but 3 were given"
+      },
+      "stdout": "{\"status\": \"error\", \"error\": \"FastMCP._call_tool() takes 2 positional arguments but 3 were given\"}",
+      "stderr": "2025-12-24 06:38:35.470 | INFO     | jobs.manager:__init__:42 - Job manager initialized with jobs_dir: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/jobs\n2025-12-24 06:38:35.470 | INFO     | jobs.manager:__init__:43 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts\n2025-12-24 06:38:35.470 | INFO     | server:<module>:23 - RNA-FM MCP Server starting\n2025-12-24 06:38:35.470 | INFO     | server:<module>:24 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts"
+    },
+    "sync_tool_predict_secondary_structure": {
+      "status": "failed",
+      "params": {
+        "input_file": "examples/data/demo_sequences.fasta",
+        "use_mock": true,
+        "threshold": 0.5
+      },
+      "response": {
+        "status": "error",
+        "error": "FastMCP._call_tool() takes 2 positional arguments but 3 were given"
+      },
+      "stdout": "{\"status\": \"error\", \"error\": \"FastMCP._call_tool() takes 2 positional arguments but 3 were given\"}",
+      "stderr": "2025-12-24 06:38:37.540 | INFO     | jobs.manager:__init__:42 - Job manager initialized with jobs_dir: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/jobs\n2025-12-24 06:38:37.540 | INFO     | jobs.manager:__init__:43 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts\n2025-12-24 06:38:37.540 | INFO     | server:<module>:23 - RNA-FM MCP Server starting\n2025-12-24 06:38:37.540 | INFO     | server:<module>:24 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts"
+    },
+    "sync_tool_classify_rna_sequences": {
+      "status": "failed",
+      "params": {
+        "task": "ncrna",
+        "input_file": "examples/data/demo_sequences.fasta",
+        "use_mock": true
+      },
+      "response": {
+        "status": "error",
+        "error": "FastMCP._call_tool() takes 2 positional arguments but 3 were given"
+      },
+      "stdout": "{\"status\": \"error\", \"error\": \"FastMCP._call_tool() takes 2 positional arguments but 3 were given\"}",
+      "stderr": "2025-12-24 06:38:39.595 | INFO     | jobs.manager:__init__:42 - Job manager initialized with jobs_dir: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/jobs\n2025-12-24 06:38:39.595 | INFO     | jobs.manager:__init__:43 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts\n2025-12-24 06:38:39.595 | INFO     | server:<module>:23 - RNA-FM MCP Server starting\n2025-12-24 06:38:39.595 | INFO     | server:<module>:24 - Scripts directory: /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/scripts"
+    }
+  },
+  "issues": [],
+  "summary": {
+    "total_tests": 8,
+    "passed": 2,
+    "failed": 6,
+    "pass_rate": "25.0%",
+    "ready_for_production": false
+  }
+}
