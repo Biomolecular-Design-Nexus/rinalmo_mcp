@@ -56,33 +56,31 @@ RiNALMo MCP provides access to state-of-the-art RNA sequence analysis capabiliti
 - CUDA GPU with 8GB+ VRAM (optional but recommended)
 - ~15-20GB disk space for full installation
 
-### Create Environment
-Please strictly follow the procedure below to setup the environment. This process was validated on 2024-12-24.
+### Quick Setup
+
+The easiest way to set up the environment is using the provided setup script:
 
 ```bash
-# Navigate to the MCP directory
-cd /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp
-
-# Create conda environment using the provided environment file (use mamba if available)
-mamba env create -f repo/RiNALMo/environment.yml -p ./env
-# or: conda env create -f repo/RiNALMo/environment.yml -p ./env
-
-# Activate environment
-mamba activate ./env
-# or: conda activate ./env
-
-# Verify installation
-python -c "from rinalmo.pretrained import get_pretrained_model; print('RiNALMo: OK')"
+cd rinalmo_mcp
+bash quick_setup.sh
 ```
 
-### Install MCP Dependencies
+This will automatically create the environment using RiNALMo's environment.yml and install MCP dependencies.
+
+### Manual Installation (Alternative)
+
+If you prefer manual installation:
 
 ```bash
-# Install MCP server dependencies (if not already installed)
+# Create conda environment from RiNALMo's environment file
+mamba env create -f repo/RiNALMo/environment.yml -p ./env
+mamba activate ./env
+
+# Install MCP dependencies
 pip install fastmcp loguru --ignore-installed
 ```
 
-**Note**: The environment setup installs 137 out of 138 dependencies (99.3% success). The only failed dependency (flash-attn) is non-critical and does not affect core functionality.
+**Note**: The environment setup installs 137 out of 138 dependencies (99.3% success). The only failed dependency (flash-attn) is non-critical.
 
 ---
 
