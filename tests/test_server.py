@@ -1,36 +1,27 @@
 #!/usr/bin/env python3
-"""Test script to verify MCP server tools are properly defined."""
+"""Verify the server imports and registers all 12 tools."""
+
+from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-# Add src to path
-SCRIPT_DIR = Path(__file__).parent.resolve()
-sys.path.insert(0, str(SCRIPT_DIR / "src"))
-sys.path.insert(0, str(SCRIPT_DIR / "scripts"))
 
-try:
-    from src.server import mcp
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-    print("✅ MCP Server imported successfully")
-    print(f"📋 Server name: {mcp.name}")
 
-    # Get tools list
-    tools = mcp._tools
-    print(f"🔧 Total tools: {len(tools)}")
+def main() -> int:
+    from server import mcp
 
-    print("\n📚 Available tools:")
-    for name, func in tools.items():
-        print(f"   • {name}")
-        if hasattr(func, '__doc__') and func.__doc__:
-            # Get first line of docstring
-            first_line = func.__doc__.strip().split('\n')[0]
-            print(f"     {first_line}")
-        print()
+    tools = mcp._tool_manager._tools
+    if len(tools) != 12:
+        print(f"FAIL expected 12 tools, found {len(tools)}")
+        return 1
+    print(f"PASS {mcp.name}: {len(tools)} tools")
+    return 0
 
-    print("✅ All tools loaded successfully")
 
-except Exception as e:
-    print(f"❌ Error: {e}")
-    import traceback
-    traceback.print_exc()
+if __name__ == "__main__":
+    raise SystemExit(main())

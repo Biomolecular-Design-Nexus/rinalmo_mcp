@@ -1,42 +1,33 @@
 #!/usr/bin/env python3
-"""Test script to verify MCP server tools."""
+"""Verify public tool discovery and job listing."""
 
+from __future__ import annotations
+
+import asyncio
 import sys
 from pathlib import Path
 
-# Add src to path
-SCRIPT_DIR = Path(__file__).parent.resolve()
-sys.path.insert(0, str(SCRIPT_DIR / "src"))
-sys.path.insert(0, str(SCRIPT_DIR / "scripts"))
 
-try:
-    from src.server import mcp
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-    print("✅ MCP Server imported successfully")
-    print(f"📋 Server name: {mcp.name}")
 
-    # Get tools list
-    tools = mcp.get_tools()
-    print(f"🔧 Total tools: {len(tools)}")
-
-    print("\n📚 Available tools:")
-    for tool in tools:
-        print(f"   • {tool.name}")
-        if hasattr(tool, 'description') and tool.description:
-            print(f"     {tool.description}")
-        print()
-
-    print("✅ All tools loaded successfully")
-
-    # Test job manager functionality
-    print("\n🧪 Testing job manager...")
+async def main() -> int:
     from jobs.manager import job_manager
+    from server import mcp
 
-    # Test list_jobs functionality
-    result = job_manager.list_jobs()
-    print(f"📋 Jobs list result: {result}")
+    tools = await mcp.get_tools()
+    if len(tools) != 12:
+        print(f"FAIL expected 12 tools, found {len(tools)}")
+        return 1
+    listed = job_manager.list_jobs()
+    if listed.get("status") != "success":
+        print(f"FAIL list_jobs: {listed}")
+        return 1
+    print(f"PASS tools={len(tools)} jobs={listed['total']}")
+    return 0
 
-except Exception as e:
-    print(f"❌ Error: {e}")
-    import traceback
-    traceback.print_exc()
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

@@ -19,4 +19,9 @@ async def test():
 
     return result
 
-asyncio.run(test())
+if __name__ == "__main__":
+    try:
+        asyncio.run(test())
+    except Exception as exc:
+        print(f"FAILED: {exc}")
+        raise SystemExit(1)

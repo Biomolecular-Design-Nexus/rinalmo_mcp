@@ -1,0 +1,749 @@
+"""Regression tests for the audit findings on rinalmo_mcp."""
+
+from __future__ import annotations
+
+import json
+import os
+import asyncio
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+SRC = ROOT / "src"
+PYTHON = Path(sys.executable)
+TEST_ROOT = Path("/data1024/macromnex/tmp/rinalmo_mcp/tests")
+
+
+def _env(*, mock: bool = True) -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = f"{SRC}:{SCRIPTS}"
+    env["HOME"] = "/data1024/macromnex/runtime/rinalmo_mcp/home"
+    env["RINALMO_ALLOWED_ROOTS"] = "/data1024/macromnex"
+    env["RINALMO_PYTHON"] = str(PYTHON)
+    if mock:
+        env["RINALMO_MOCK_SEED"] = "7"
+    return env
+
+
+class ModelContractTests(unittest.TestCase):
+    def test_mock_and_real_cache_entries_do_not_collide(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import model_utils
+
+        model_utils._MODEL_CACHE.clear()
+        mock_model, mock_alphabet = model_utils.get_rinalmo_model(
+            device="cpu", use_mock=True
+        )
+        self.assertEqual(mock_model.embedding_dim, 1280)
+        self.assertTrue(hasattr(mock_alphabet, "batch_tokenize"))
+
+        class Real:
+            embedding_dim = 1280
+
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        def fake_import():
+            return (lambda model_name: (Real(), mock_alphabet)), object
+
+        original = model_utils.lazy_import_rinalmo
+        model_utils.lazy_import_rinalmo = fake_import
+        try:
+            real_model, _ = model_utils.get_rinalmo_model(
+                device="cpu", use_mock=False
+            )
+        finally:
+            model_utils.lazy_import_rinalmo = original
+        self.assertIsNot(real_model, mock_model)
+        self.assertIsInstance(real_model, Real)
+        self.assertTrue(
+            any("real" in "/".join(key).lower() for key in model_utils._MODEL_CACHE)
+        )
+
+    def test_mock_mode_defaults_to_cpu(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import model_utils
+
+        model_utils._MODEL_CACHE.clear()
+        model, _ = model_utils.get_rinalmo_model(use_mock=True)
+        self.assertEqual(model.device, "cpu")
+
+    def test_real_model_cache_parent_is_created_under_allowed_root(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import model_utils
+
+        cache_home = TEST_ROOT / f"cache-home-{time.time_ns()}"
+        cache_home.mkdir(parents=True)
+        previous_home = os.environ.get("HOME")
+        previous_cache = os.environ.pop("RINALMO_MODEL_CACHE_DIR", None)
+        model_utils._MODEL_CACHE.clear()
+
+        class Real:
+            embedding_dim = 1280
+
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        def fake_import():
+            return (lambda model_name: (Real(), object())), object
+
+        previous_import = model_utils.lazy_import_rinalmo
+        os.environ["HOME"] = str(cache_home)
+        model_utils.lazy_import_rinalmo = fake_import
+        try:
+            model, _ = model_utils.get_rinalmo_model(device="cpu", use_mock=False)
+            self.assertIsInstance(model, Real)
+            self.assertTrue((cache_home / ".cache").is_dir())
+        finally:
+            model_utils.lazy_import_rinalmo = previous_import
+            if previous_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = previous_home
+            if previous_cache is not None:
+                os.environ["RINALMO_MODEL_CACHE_DIR"] = previous_cache
+            model_utils._MODEL_CACHE.clear()
+
+    def test_mock_classification_contracts(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from classify_rna_sequences import run_classify_rna_sequences
+
+        expected = {
+            "ncrna": (2,),
+            "splice_site": (2,),
+            "expression": (2,),
+            "ribosome_loading": (2,),
+        }
+        for task, prediction_shape in expected.items():
+            with self.subTest(task=task):
+                result = run_classify_rna_sequences(
+                    task=task,
+                    sequences=["ACUUUGGCCA", "CCCGGU"],
+                    config={"use_mock": True, "batch_size": 2, "device": "cpu"},
+                )
+                self.assertEqual(tuple(__import__("numpy").asarray(result["predictions"]).shape), prediction_shape)
+                if task == "ncrna":
+                    self.assertEqual(result["probabilities"].shape, (2, 5))
+                else:
+                    self.assertNotIn("probabilities", result)
+
+    def test_real_head_fails_closed_without_checkpoint(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import load_task_head
+
+        previous = os.environ.pop("RINALMO_NCRNA_CHECKPOINT", None)
+        try:
+            with self.assertRaisesRegex(FileNotFoundError, "RINALMO_NCRNA_CHECKPOINT"):
+                load_task_head(
+                    "ncrna",
+                    "ncRNAClassificationHead",
+                    use_mock=False,
+                    device="cpu",
+                )
+        finally:
+            if previous is not None:
+                os.environ["RINALMO_NCRNA_CHECKPOINT"] = previous
+
+    def test_checkpoint_loading_ignores_non_head_metadata(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import _checkpoint_state
+        import torch
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / f"checkpoint-metadata-{time.time_ns()}.pt"
+        torch.save(
+            {
+                "pred_head.classifier.0.weight": torch.ones(3, 3),
+                "threshold": 0.7,
+                "epoch": 4,
+            },
+            path,
+        )
+        state = _checkpoint_state(path)
+        self.assertEqual(set(state), {"classifier.0.weight"})
+
+    def test_result_metrics_have_real_meaning(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from predict_rna_secondary_structure import (
+            run_predict_rna_secondary_structure,
+        )
+
+        result = run_predict_rna_secondary_structure(
+            sequences=["ACUUUGGCCA", "CCCGGU"],
+            config={
+                "use_mock": True,
+                "batch_size": 2,
+                "device": "cpu",
+                "thresholds": [0.5, 0.7],
+            },
+        )
+        self.assertGreater(result["processing_time"], 0)
+        self.assertIsInstance(result["total_base_pairs"], int)
+        self.assertGreaterEqual(result["total_base_pairs"], 0)
+
+
+class ConfigAndPathTests(unittest.TestCase):
+    def test_nested_config_is_mapped_and_cli_precedence_is_explicit(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.config_utils import build_config
+
+        config = build_config(
+            None,
+            defaults={"model_name": "giga-v1", "device": "auto", "batch_size": 8},
+            env={"RINALMO_DEVICE": "cpu", "RINALMO_BATCH_SIZE": "3"},
+            explicit={"batch_size": 2},
+        )
+        self.assertEqual(config["device"], "cpu")
+        self.assertEqual(config["batch_size"], 2)
+        self.assertEqual(config["model_name"], "giga-v1")
+
+    def test_nested_template_changes_are_applied(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.config_utils import load_config
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / "config.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "model": {"name": "custom", "device": "cpu"},
+                    "processing": {"batch_size": 1},
+                    "output": {"format": "json"},
+                }
+            )
+        )
+        config = load_config(path)
+        self.assertEqual(config["model_name"], "custom")
+        self.assertEqual(config["device"], "cpu")
+        self.assertEqual(config["batch_size"], 1)
+        self.assertEqual(config["output_format"], "json")
+
+    def test_batch_template_settings_are_applied(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.config_utils import load_config
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / "batch-config.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "model": {"name": "custom", "device": "cpu"},
+                    "processing": {
+                        "batch_size": 2,
+                        "max_sequences_per_file": 7,
+                    },
+                    "analysis": {"similarity_analysis": False},
+                    "tasks": {
+                        "embeddings": True,
+                        "secondary_structure": True,
+                        "ncrna": False,
+                    },
+                    "output": {"format": "json"},
+                }
+            )
+        )
+        config = load_config(path)
+        self.assertEqual(config["batch_size"], 2)
+        self.assertEqual(config["max_sequences_per_file"], 7)
+        self.assertFalse(config["similarity_analysis"])
+        self.assertEqual(config["tasks"], ["embeddings", "secondary_structure"])
+        self.assertEqual(config["output_format"], "json")
+
+    def test_output_paths_are_confined_to_allowed_roots(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.path_utils import resolve_allowed_path
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        allowed = resolve_allowed_path(
+            TEST_ROOT / "ok.npz", roots=["/data1024/macromnex"], must_exist=False
+        )
+        self.assertEqual(allowed.name, "ok.npz")
+        with self.assertRaises(ValueError):
+            resolve_allowed_path("/etc/passwd", roots=["/data1024/macromnex"])
+        with self.assertRaises(ValueError):
+            resolve_allowed_path(
+                TEST_ROOT / ".." / ".." / "escape.npz",
+                roots=[str(TEST_ROOT)],
+                must_exist=False,
+            )
+
+    def test_output_directory_creation_cannot_follow_symlink_outside_root(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.path_utils import resolve_allowed_directory
+
+        base = TEST_ROOT / f"symlink-containment-{time.time_ns()}"
+        allowed = base / "allowed"
+        outside = base / "outside"
+        allowed.mkdir(parents=True)
+        outside.mkdir(parents=True)
+        (allowed / "link").symlink_to(outside, target_is_directory=True)
+        target = allowed / "link" / "created"
+        with self.assertRaises(ValueError):
+            resolve_allowed_directory(target, roots=[allowed], create=True)
+        self.assertFalse((outside / "created").exists())
+
+
+class JobContractTests(unittest.TestCase):
+    def _manager(self, name: str):
+        sys.path.insert(0, str(SRC))
+        from jobs.manager import JobManager
+
+        base = TEST_ROOT / f"{name}-{time.time_ns()}"
+        base.mkdir(parents=True, exist_ok=False)
+        (base / "env" / "bin").mkdir(parents=True, exist_ok=True)
+        python_link = base / "env" / "bin" / "python"
+        if not python_link.exists():
+            python_link.symlink_to(PYTHON)
+        scripts = base / "scripts"
+        scripts.mkdir(exist_ok=True)
+        manager = JobManager(jobs_dir=base / "jobs")
+        manager.script_root = base
+        manager.scripts_dir = scripts
+        return manager, base
+
+    def test_job_without_artifacts_is_not_completed_successfully(self):
+        manager, base = self._manager("no-artifacts")
+        (base / "scripts" / "noop.py").write_text(
+            "import argparse\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output')\n"
+            "parser.parse_args()\n"
+        )
+        submitted = manager.submit_job("noop.py", {})
+        job_id = submitted["job_id"]
+        for _ in range(100):
+            status = manager.get_job_status(job_id)
+            if status["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(status["status"], "failed")
+        self.assertIn("output", status.get("error", "").lower())
+
+    def test_custom_output_directory_is_discovered(self):
+        manager, base = self._manager("custom-output")
+        output_dir = base / "external-output"
+        (base / "scripts" / "write.py").write_text(
+            "import argparse, numpy as np\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output', required=True)\n"
+            "args = parser.parse_args()\n"
+            "np.savez(args.output, value=np.array([1]))\n"
+        )
+        submitted = manager.submit_job(
+            "write.py", {"output_dir": str(output_dir)}
+        )
+        job_id = submitted["job_id"]
+        for _ in range(100):
+            status = manager.get_job_status(job_id)
+            if status["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(status["status"], "completed", status)
+        self.assertTrue(status["output_files"])
+        self.assertTrue(Path(status["output_files"][0]).is_file())
+
+    def test_custom_output_directory_does_not_report_stale_artifacts(self):
+        manager, base = self._manager("stale-output")
+        output_dir = base / "external.output"
+        output_dir.mkdir()
+        (output_dir / "old.npz").write_bytes(b"stale")
+        (base / "scripts" / "write.py").write_text(
+            "import argparse, numpy as np\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output', required=True)\n"
+            "args = parser.parse_args()\n"
+            "np.savez(args.output, value=np.array([1]))\n"
+        )
+        submitted = manager.submit_job(
+            "write.py", {"output_dir": str(output_dir)}
+        )
+        job_id = submitted["job_id"]
+        for _ in range(100):
+            status = manager.get_job_status(job_id)
+            if status["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(status["status"], "completed", status)
+        self.assertEqual(
+            [Path(path).name for path in status["output_files"]], ["write.npz"]
+        )
+
+    def test_custom_output_directory_with_dot_is_treated_as_directory(self):
+        manager, base = self._manager("dotted-output")
+        output_dir = base / "results.v1"
+        (base / "scripts" / "write.py").write_text(
+            "import argparse, numpy as np\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output', required=True)\n"
+            "args = parser.parse_args()\n"
+            "np.savez(args.output, value=np.array([1]))\n"
+        )
+        submitted = manager.submit_job(
+            "write.py", {"output_dir": str(output_dir)}
+        )
+        job_id = submitted["job_id"]
+        for _ in range(100):
+            status = manager.get_job_status(job_id)
+            if status["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(status["status"], "completed", status)
+        self.assertTrue((output_dir / "write.npz").is_file())
+
+    def test_job_id_cannot_escape_jobs_root(self):
+        manager, base = self._manager("job-id")
+        outside = base / "outside"
+        outside.mkdir()
+        (outside / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": "outside",
+                    "job_name": "outside",
+                    "status": "completed",
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:00",
+                    "completed_at": "2026-01-01T00:00:01",
+                    "output_files": [],
+                }
+            )
+        )
+        status = manager.get_job_status("../outside")
+        self.assertEqual(status["status"], "error")
+
+    def test_cancel_state_is_sticky(self):
+        manager, base = self._manager("cancel")
+        script = base / "scripts" / "wait.py"
+        script.write_text(
+            "import argparse, time\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output')\n"
+            "parser.parse_args()\n"
+            "time.sleep(30)\n"
+        )
+        submitted = manager.submit_job("wait.py", {})
+        time.sleep(0.1)
+        self.assertEqual(manager.cancel_job(submitted["job_id"])["status"], "success")
+        time.sleep(0.4)
+        self.assertEqual(manager.get_job_status(submitted["job_id"])["status"], "cancelled")
+
+    def test_immediate_cancel_prevents_job_from_starting(self):
+        manager, base = self._manager("cancel-immediate")
+        marker = base / "started.marker"
+        (base / "scripts" / "wait.py").write_text(
+            "import argparse, pathlib, time\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output')\n"
+            "args = parser.parse_args()\n"
+            f"pathlib.Path({str(marker)!r}).write_text('started')\n"
+            "time.sleep(2)\n"
+        )
+        submitted = manager.submit_job("wait.py", {})
+        self.assertEqual(
+            manager.cancel_job(submitted["job_id"])["status"], "success"
+        )
+        time.sleep(0.5)
+        self.assertEqual(
+            manager.get_job_status(submitted["job_id"])["status"], "cancelled"
+        )
+        self.assertFalse(marker.exists())
+
+    def test_job_log_reports_compatibility_fields_and_full_line_count(self):
+        manager, base = self._manager("log-fields")
+        job_dir = base / "jobs" / "abcd1234"
+        job_dir.mkdir(parents=True)
+        (job_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": "abcd1234",
+                    "job_name": "log",
+                    "status": "completed",
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:00",
+                    "completed_at": "2026-01-01T00:00:01",
+                    "output_files": [],
+                }
+            )
+        )
+        (job_dir / "job.log").write_text("a\nb\nc\nd\ne\n")
+        result = manager.get_job_log("abcd1234", tail=2)
+        self.assertEqual(result["logs"], ["d\n", "e\n"])
+        self.assertEqual(result["log_lines"], ["d\n", "e\n"])
+        self.assertEqual(result["total_lines"], 5)
+
+    def test_untrusted_object_npz_is_not_deserialized(self):
+        manager, base = self._manager("pickle-npz")
+        import numpy as np
+
+        job_id = "abcd1234"
+        job_dir = base / "jobs" / job_id
+        outputs = job_dir / "outputs"
+        outputs.mkdir(parents=True)
+        (job_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": job_id,
+                    "job_name": "pickle",
+                    "status": "completed",
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:00",
+                    "completed_at": "2026-01-01T00:00:01",
+                    "output_files": [str(outputs / "result.npz")],
+                }
+            )
+        )
+        np.savez(outputs / "result.npz", payload=np.array([object()], dtype=object))
+        result = manager.get_job_result(job_id)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("safe parsing", result["error"])
+
+
+class CliContractTests(unittest.TestCase):
+    def test_use_mock_cli_and_embeddings_exit_zero(self):
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        output = TEST_ROOT / "cli-embeddings.npz"
+        command = [
+            str(PYTHON),
+            str(SCRIPTS / "extract_rna_embeddings.py"),
+            "--input",
+            str(ROOT / "examples/data/demo_sequences.fasta"),
+            "--output",
+            str(output),
+            "--use-mock",
+            "--batch-size",
+            "2",
+        ]
+        completed = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 0)
+
+    def test_save_results_rejects_directory_output_file(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.io_utils import save_results
+        import numpy as np
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        output_dir = TEST_ROOT / f"output-as-directory-{time.time_ns()}"
+        output_dir.mkdir()
+        with self.assertRaises(ValueError):
+            save_results({"value": np.array([1])}, output_dir)
+        self.assertFalse(output_dir.with_suffix(".npz").exists())
+
+    def test_secondary_structure_variable_lengths_save_successfully(self):
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        output = TEST_ROOT / "cli-structures-variable.npz"
+        command = [
+            str(PYTHON),
+            str(SCRIPTS / "predict_rna_secondary_structure.py"),
+            "--sequences",
+            "ACUUUGGCCA,CCCGGU",
+            "--output",
+            str(output),
+            "--use-mock",
+            "--device",
+            "cpu",
+            "--batch-size",
+            "2",
+            "--thresholds",
+            "0.5",
+        ]
+        completed = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 0)
+
+    def test_docs_reference_existing_paths_and_current_flags(self):
+        docs = "\n".join(
+            (ROOT / name).read_text(encoding="utf-8")
+            for name in [
+                "README.md",
+                "INSTALLATION.md",
+                "scripts/README.md",
+                "configs/README.md",
+                "examples/README.md",
+            ]
+        )
+        forbidden = [
+            "ml4bio/RiNALMo",
+            "conda activate ./env",
+            "mamba env create",
+            "python test_final.py",
+            "python test_tools_working.py",
+            "python src/server.py --test",
+            "mcp._tools",
+            "Production Ready (90%",
+            "Ready for Production Use",
+        ]
+        for pattern in forbidden:
+            with self.subTest(pattern=pattern):
+                self.assertNotIn(pattern, docs)
+        self.assertTrue((ROOT / "configs/cpu_config.json").is_file())
+        self.assertTrue((ROOT / "requirements.txt").is_file())
+
+    def test_historical_reports_do_not_claim_production_readiness(self):
+        reports = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((ROOT / "reports").glob("*.md"))
+        )
+        lowered = reports.lower()
+        self.assertNotIn("ready for production use", lowered)
+        self.assertNotIn("production-ready api", lowered)
+
+    def test_batch_reports_partial_failure_as_nonzero(self):
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        output_dir = TEST_ROOT / f"partial-batch-{time.time_ns()}"
+        command = [
+            str(PYTHON),
+            str(SCRIPTS / "analyze_rna_batch.py"),
+            "--input-files",
+            f"{ROOT / 'examples/data/demo_sequences.fasta'},{TEST_ROOT / 'missing.fasta'}",
+            "--analysis-type",
+            "embeddings",
+            "--output",
+            str(output_dir),
+            "--use-mock",
+            "--device",
+            "cpu",
+        ]
+        completed = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("fail", (completed.stdout + completed.stderr).lower())
+
+    def test_gitignore_does_not_hide_nested_source_directories(self):
+        completed = subprocess.run(
+            ["git", "check-ignore", "--no-index", "nested/example_mcp/source.py"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(completed.returncode, 0, completed.stdout)
+
+    def test_gitignore_hides_env_symlink(self):
+        completed = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=all"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertNotIn("?? env", completed.stdout)
+
+
+class PublicSchemaTests(unittest.TestCase):
+    def test_removed_parameters_are_not_exposed(self):
+        sys.path.insert(0, str(SRC))
+        sys.path.insert(0, str(SCRIPTS))
+        from server import mcp
+
+        async def schemas():
+            tools = await mcp.get_tools()
+            return {tool.name: tool.parameters for tool in tools.values()}
+
+        values = asyncio.run(schemas())
+        self.assertEqual(len(values), 12)
+        self.assertNotIn(
+            "formats", values["predict_secondary_structure"]["properties"]
+        )
+        self.assertNotIn(
+            "formats", values["submit_secondary_structure"]["properties"]
+        )
+        for name in ["classify_rna_sequences"]:
+            self.assertNotIn("num_clusters", values[name]["properties"])
+            self.assertNotIn("pca_components", values[name]["properties"])
+
+
+class ServerAsyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["RINALMO_PYTHON"] = str(PYTHON)
+        os.environ["RINALMO_ALLOWED_ROOTS"] = "/data1024/macromnex"
+        os.environ["RINALMO_MOCK_SEED"] = "7"
+        sys.path.insert(0, str(SRC))
+        sys.path.insert(0, str(SCRIPTS))
+
+    def _call(self, name: str, arguments: dict):
+        from server import mcp
+
+        async def invoke():
+            tool = await mcp.get_tool(name)
+            return await tool.run(arguments)
+
+        result = asyncio.run(invoke())
+        self.assertIsNotNone(result.structured_content)
+        return result.structured_content
+
+    def _wait(self, job_id: str, timeout: float = 45.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            payload = self._call("get_job_status", {"job_id": job_id})
+            if payload.get("status") in {"completed", "failed", "cancelled"}:
+                return payload
+            time.sleep(0.2)
+        self.assertEqual("completed", "timeout")
+
+    def test_submit_embeddings_preserves_mock_and_artifacts(self):
+        demo = str(ROOT / "examples/data/demo_sequences.fasta")
+        submitted = self._call(
+            "submit_rna_embeddings",
+            {"input_file": demo, "use_mock": True, "job_name": "regression-embeddings"},
+        )
+        self.assertEqual(submitted["status"], "submitted")
+        status = self._wait(submitted["job_id"])
+        self.assertEqual(status["status"], "completed", status)
+        self.assertTrue(status["output_files"])
+        result = self._call("get_job_result", {"job_id": submitted["job_id"]})
+        self.assertEqual(result["status"], "success", result)
+        self.assertTrue(result["output_files"])
+
+    def test_submit_batch_maps_arguments(self):
+        demo = str(ROOT / "examples/data/demo_sequences.fasta")
+        submitted = self._call(
+            "submit_batch_rna_analysis",
+            {
+                "input_files": [demo],
+                "analysis_type": "embeddings",
+                "use_mock": True,
+                "job_name": "regression-batch",
+            },
+        )
+        self.assertEqual(submitted["status"], "submitted")
+        status = self._wait(submitted["job_id"])
+        self.assertEqual(status["status"], "completed", status)
+        self.assertTrue(status["output_files"])
+
+
+if __name__ == "__main__":
+    unittest.main()

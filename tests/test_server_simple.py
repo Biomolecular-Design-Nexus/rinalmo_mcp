@@ -1,36 +1,24 @@
 #!/usr/bin/env python3
-"""Simple test to verify the server can be imported without errors."""
+"""Verify server and job manager imports."""
+
+from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-# Add src to path
-SCRIPT_DIR = Path(__file__).parent.resolve()
-sys.path.insert(0, str(SCRIPT_DIR / "src"))
-sys.path.insert(0, str(SCRIPT_DIR / "scripts"))
 
-try:
-    # Test importing the server module
-    print("📦 Testing server import...")
-    from src.server import mcp
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-    print("✅ MCP Server imported successfully")
-    print(f"📋 Server name: {mcp.name}")
 
-    # Test if we can access the server internals
-    print(f"🔍 Server type: {type(mcp)}")
-    print(f"📝 Available attributes: {[attr for attr in dir(mcp) if not attr.startswith('_')]}")
-
-    # Test job manager import
-    print("\n📦 Testing job manager...")
+def main() -> int:
     from jobs.manager import job_manager
+    from server import mcp
 
-    print("✅ Job manager imported successfully")
-    print(f"🗂  Jobs directory: {job_manager.jobs_dir}")
+    print(f"PASS server={mcp.name} jobs_dir={job_manager.jobs_dir}")
+    return 0
 
-    print("\n✅ All imports successful!")
 
-except Exception as e:
-    print(f"❌ Error: {e}")
-    import traceback
-    traceback.print_exc()
+if __name__ == "__main__":
+    raise SystemExit(main())
