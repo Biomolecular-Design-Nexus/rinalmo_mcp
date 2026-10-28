@@ -402,6 +402,23 @@ class JobContractTests(unittest.TestCase):
         self.assertEqual(status["status"], "completed", status)
         self.assertTrue((output_dir / "write.npz").is_file())
 
+    def test_async_command_maps_config_and_output_once(self):
+        manager, base = self._manager("command-map")
+        command = manager._command_for(
+            ROOT / "scripts" / "extract_rna_embeddings.py",
+            {
+                "input_file": str(ROOT / "examples/data/demo_sequences.fasta"),
+                "output_dir": str(base / "out"),
+                "config_file": str(ROOT / "configs/cpu_config.json"),
+                "use_mock": True,
+            },
+            base / "jobs" / "abcd1234",
+        )
+        self.assertEqual(command.count("--config"), 1)
+        self.assertEqual(command.count("--output"), 1)
+        self.assertEqual(command.count("--use-mock"), 1)
+        self.assertIn("--input", command)
+
     def test_job_id_cannot_escape_jobs_root(self):
         manager, base = self._manager("job-id")
         outside = base / "outside"
@@ -547,6 +564,26 @@ class CliContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             save_results({"value": np.array([1])}, output_dir)
         self.assertFalse(output_dir.with_suffix(".npz").exists())
+
+    def test_npz_serialization_is_pickle_free_for_none_and_scalars(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.io_utils import save_results
+        import numpy as np
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        output = TEST_ROOT / f"pickle-free-{time.time_ns()}.npz"
+        save_results(
+            {
+                "none_value": None,
+                "scalar_value": np.float32(1.5),
+                "dict_value": {"key": "value"},
+            },
+            output,
+        )
+        with np.load(output, allow_pickle=False) as data:
+            self.assertEqual(set(data.keys()), {"none_value", "scalar_value", "dict_value"})
+            self.assertEqual(float(data["scalar_value"]), 1.5)
+            self.assertIn("key", str(data["dict_value"]))
 
     def test_secondary_structure_variable_lengths_save_successfully(self):
         TEST_ROOT.mkdir(parents=True, exist_ok=True)
@@ -743,6 +780,29 @@ class ServerAsyncTests(unittest.TestCase):
         status = self._wait(submitted["job_id"])
         self.assertEqual(status["status"], "completed", status)
         self.assertTrue(status["output_files"])
+
+
+class BatchTaskTests(unittest.TestCase):
+    def test_batch_runs_ribosome_loading_task(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from analyze_rna_batch import run_analyze_rna_batch
+
+        result = run_analyze_rna_batch(
+            input_dir=None,
+            input_files=[ROOT / "examples/data/demo_sequences.fasta"],
+            config={
+                "tasks": ["ribosome_loading"],
+                "use_mock": True,
+                "device": "cpu",
+                "batch_size": 2,
+            },
+        )
+        self.assertIn("demo_sequences.fasta", result["results"])
+        self.assertIn(
+            "embeddings", result["results"]["demo_sequences.fasta"]
+        )
+        file_result = result["results"]["demo_sequences.fasta"]
+        self.assertIn("ribosome_loading", file_result)
 
 
 if __name__ == "__main__":

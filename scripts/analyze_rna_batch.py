@@ -321,6 +321,16 @@ def run_analyze_rna_batch(
                     )
                     file_results["expression"] = expression_result
 
+                if "ribosome_loading" in config["tasks"]:
+                    print("    Running ribosome loading prediction...")
+                    ribosome_result = run_classify_rna_sequences(
+                        task="ribosome_loading",
+                        sequences=sequences,
+                        labels=labels if labels else None,
+                        config=config
+                    )
+                    file_results["ribosome_loading"] = ribosome_result
+
                 # Store results
                 all_results[file_path.name] = file_results
                 all_sequences.extend(sequences)
