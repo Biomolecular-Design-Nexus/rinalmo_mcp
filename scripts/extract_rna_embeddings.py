@@ -17,6 +17,7 @@ Example:
 # Minimal Imports (only essential packages)
 # ==============================================================================
 import argparse
+import time
 from pathlib import Path
 from typing import Union, Optional, Dict, Any, List
 import json
@@ -27,9 +28,9 @@ import numpy as np
 
 # Local shared library
 from lib.alphabet import Alphabet
-from lib.io_utils import load_sequences_from_file, save_results, load_json
-from lib.model_utils import get_rinalmo_model
-from lib.serialization_utils import prepare_result_for_mcp
+from lib.config_utils import build_config
+from lib.io_utils import load_sequences_from_file, save_results
+from lib.model_utils import get_rinalmo_model, resolve_device
 
 # ==============================================================================
 # Configuration (extracted from use case)
@@ -73,7 +74,7 @@ def run_extract_rna_embeddings(
         >>> result = run_extract_rna_embeddings("input.fasta", "embeddings.npz")
         >>> print(result['embeddings'].shape)
     """
-    # Setup
+    started_at = time.monotonic()
     config = {**DEFAULT_CONFIG, **(config or {}), **kwargs}
 
     # Load sequences
@@ -95,14 +96,12 @@ def run_extract_rna_embeddings(
         print(f"  ... and {len(sequences)-3} more")
 
     # Set device
-    device = config["device"]
-    if device == "auto":
-        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    use_mock = config.get("use_mock", False)
+    device = resolve_device(config, use_mock=use_mock)
     print(f"Using device: {device}")
 
     # Load model
     print("Loading RiNALMo model...")
-    use_mock = config.get("use_mock", False)
     model, alphabet = get_rinalmo_model(
         model_name=config["model_name"],
         device=device,
@@ -163,12 +162,16 @@ def run_extract_rna_embeddings(
     result_data = {
         "embeddings": embeddings_np,
         "sequences": sequences,
+        "sequence_lengths": [len(sequence) for sequence in sequences],
+        "token_lengths": [len(sequence) + 2 for sequence in sequences],
         "tokens": tokens.cpu().numpy(),
         "metadata": {
             "model_name": config["model_name"],
             "device": device,
             "num_sequences": len(sequences),
             "embedding_dim": embeddings_np.shape[-1],
+            "use_mock": use_mock,
+            "processing_time": time.monotonic() - started_at,
             "config": config
         }
     }
@@ -186,14 +189,14 @@ def run_extract_rna_embeddings(
     result = {
         "embeddings": embeddings_np,
         "sequences": sequences,
+        "sequence_lengths": result_data["sequence_lengths"],
+        "token_lengths": result_data["token_lengths"],
         "metadata": result_data["metadata"],
         "output_file": str(output_path) if output_path else None,
         "num_sequences": len(sequences),
-        "processing_time": result_data["metadata"].get("processing_time", 0)
+        "processing_time": result_data["metadata"]["processing_time"],
     }
-
-    # Convert to JSON-safe format for MCP
-    return prepare_result_for_mcp(result)
+    return result
 
 
 # ==============================================================================
@@ -208,11 +211,13 @@ def main():
     parser.add_argument('--output', '-o', help='Output file path')
     parser.add_argument('--config', '-c', help='Config file (JSON)')
     parser.add_argument('--sequences', help='Comma-separated RNA sequences')
-    parser.add_argument('--model-name', default='giga-v1', help='RiNALMo model name')
+    parser.add_argument('--model-name', help='RiNALMo model name')
     parser.add_argument('--device', help='Device (auto, cuda, cpu)')
-    parser.add_argument('--batch-size', type=int, default=8, help='Batch size')
-    parser.add_argument('--format', default='npz', choices=['npz', 'json'],
+    parser.add_argument('--batch-size', type=int, help='Batch size')
+    parser.add_argument('--format', choices=['npz', 'json'],
                        help='Output format')
+    parser.add_argument('--use-mock', action='store_true', default=None,
+                       help='Use deterministic mock model')
 
     args = parser.parse_args()
 
@@ -220,21 +225,16 @@ def main():
     if not args.input and not args.sequences:
         parser.error("Either --input or --sequences must be provided")
 
-    # Load config if provided
-    config = None
-    if args.config:
-        config = load_json(args.config)
-
-    # Override config with CLI args
-    cli_config = {}
-    if args.model_name != 'giga-v1':
-        cli_config['model_name'] = args.model_name
-    if args.device:
-        cli_config['device'] = args.device
-    if args.batch_size != 8:
-        cli_config['batch_size'] = args.batch_size
-    if args.format != 'npz':
-        cli_config['output_format'] = args.format
+    explicit = {
+        "model_name": args.model_name,
+        "device": args.device,
+        "batch_size": args.batch_size,
+        "output_format": args.format,
+        "use_mock": args.use_mock,
+    }
+    config = build_config(
+        args.config, defaults=DEFAULT_CONFIG, explicit=explicit
+    )
 
     # Parse sequences if provided
     sequences = None
@@ -248,7 +248,6 @@ def main():
             sequences=sequences,
             output_file=args.output,
             config=config,
-            **cli_config
         )
 
         print("\n" + "="*60)

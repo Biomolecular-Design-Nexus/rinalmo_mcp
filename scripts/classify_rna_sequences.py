@@ -22,6 +22,7 @@ Example:
 # Minimal Imports (only essential packages)
 # ==============================================================================
 import argparse
+import time
 from pathlib import Path
 from typing import Union, Optional, Dict, Any, List
 import json
@@ -34,9 +35,14 @@ import numpy as np
 
 # Local shared library
 from lib.alphabet import Alphabet
-from lib.io_utils import load_sequences_from_file, save_results, load_json, load_csv
-from lib.model_utils import get_rinalmo_model, lazy_load_downstream_head
-from lib.serialization_utils import prepare_result_for_mcp
+from lib.config_utils import build_config
+from lib.io_utils import load_sequences_from_file, save_results, load_csv
+from lib.model_utils import (
+    get_default_model_config,
+    get_rinalmo_model,
+    load_task_head,
+    resolve_device,
+)
 
 # ==============================================================================
 # Configuration (extracted from use cases)
@@ -170,7 +176,7 @@ def run_classify_rna_sequences(
         >>> result = run_classify_rna_sequences("ncrna", "input.fasta", "results.npz")
         >>> print(result['predictions'])
     """
-    # Validate task
+    started_at = time.monotonic()
     if task not in TASK_CONFIGS:
         raise ValueError(f"Unknown task: {task}. Available: {list(TASK_CONFIGS.keys())}")
 
@@ -232,14 +238,12 @@ def run_classify_rna_sequences(
         print(f"  ... and {len(sequences)-3} more")
 
     # Set device
-    device = config["device"]
-    if device == "auto":
-        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    use_mock = config.get("use_mock", False)
+    device = resolve_device(config, use_mock=use_mock)
     print(f"Using device: {device}")
 
     # Load model and prediction head
     print("Loading RiNALMo model...")
-    use_mock = config.get("use_mock", False)
     model, alphabet = get_rinalmo_model(
         model_name=config["model_name"],
         device=device,
@@ -248,9 +252,14 @@ def run_classify_rna_sequences(
     print("✓ Base model loaded")
 
     print(f"Loading {task_config['task_name']} prediction head...")
-    prediction_head = lazy_load_downstream_head(task_config['head_type'], use_mock=use_mock)
-    prediction_head = prediction_head.to(device)
-    prediction_head.eval()
+    prediction_head = load_task_head(
+        task,
+        task_config["head_type"],
+        model_config=get_default_model_config(),
+        use_mock=use_mock,
+        device=device,
+        num_classes=task_config.get("num_classes", 5),
+    )
     print("✓ Prediction head loaded")
 
     # Tokenize sequences
@@ -266,6 +275,7 @@ def run_classify_rna_sequences(
     print(f"Running {task_config['task_name']}...")
     all_predictions = []
     all_probabilities = []
+    splice_probabilities: list[float] = []
 
     # Process in batches
     batch_size = config["batch_size"]
@@ -282,32 +292,35 @@ def run_classify_rna_sequences(
                     # Get embeddings
                     outputs = model(batch_tokens)
                     embeddings = outputs["representation"]
-
-                    # Make predictions
-                    predictions = prediction_head(embeddings)
+                    if task in {"ncrna", "splice_site"}:
+                        predictions = prediction_head(embeddings[:, 0, :])
+                    else:
+                        padding_mask = batch_tokens.eq(alphabet.pad_idx)
+                        predictions = prediction_head(embeddings, padding_mask)
             else:
                 outputs = model(batch_tokens)
                 embeddings = outputs["representation"]
-                predictions = prediction_head(embeddings)
+                if task in {"ncrna", "splice_site"}:
+                    predictions = prediction_head(embeddings[:, 0, :])
+                else:
+                    padding_mask = batch_tokens.eq(alphabet.pad_idx)
+                    predictions = prediction_head(embeddings, padding_mask)
 
         # Process predictions based on task type
         if task_config["output_type"] == "regression":
-            # Regression task - direct output
-            batch_predictions = predictions.squeeze().cpu().numpy()
-            if len(batch_predictions.shape) == 0:  # Single value
-                batch_predictions = [float(batch_predictions)]
-            all_predictions.extend(batch_predictions)
-
-        elif task_config["output_type"] in ["classification", "binary_classification"]:
-            # Classification task - apply softmax and get probabilities
+            all_predictions.extend(predictions.detach().cpu().reshape(-1).tolist())
+        elif task_config["output_type"] == "classification":
             probabilities = F.softmax(predictions, dim=-1)
-            predicted_classes = torch.argmax(probabilities, dim=-1)
-
-            batch_probs = probabilities.cpu().numpy()
-            batch_preds = predicted_classes.cpu().numpy()
-
-            all_probabilities.extend(batch_probs)
-            all_predictions.extend(batch_preds)
+            all_probabilities.extend(probabilities.detach().cpu().tolist())
+            all_predictions.extend(
+                torch.argmax(probabilities, dim=-1).detach().cpu().tolist()
+            )
+        elif task_config["output_type"] == "binary_classification":
+            probabilities = torch.sigmoid(predictions).reshape(-1)
+            all_predictions.extend(
+                (probabilities >= 0.5).long().detach().cpu().tolist()
+            )
+            splice_probabilities.extend(probabilities.detach().cpu().tolist())
 
         if num_batches > 1:
             print(f"  Batch {batch_idx+1}/{num_batches} completed")
@@ -316,6 +329,8 @@ def run_classify_rna_sequences(
 
     # Analyze sequence features
     sequence_features = analyze_sequence_features(sequences)
+    if splice_probabilities:
+        sequence_features["splice_probabilities"] = splice_probabilities
 
     # Task-specific analysis
     if task == "ribosome_loading":
@@ -371,13 +386,15 @@ def run_classify_rna_sequences(
             "model_name": config["model_name"],
             "device": device,
             "num_sequences": len(sequences),
+            "sequence_lengths": [len(sequence) for sequence in sequences],
+            "use_mock": use_mock,
+            "processing_time": time.monotonic() - started_at,
             "performance_metrics": performance_metrics,
             "config": config
         }
     }
 
-    # Add probabilities for classification tasks
-    if all_probabilities:
+    if task == "ncrna":
         result_data["probabilities"] = np.array(all_probabilities)
 
     # Add labels if provided
@@ -396,16 +413,19 @@ def run_classify_rna_sequences(
 
     result = {
         "predictions": all_predictions,
-        "probabilities": np.array(all_probabilities) if all_probabilities else None,
+        **(
+            {"probabilities": np.array(all_probabilities)}
+            if task == "ncrna"
+            else {}
+        ),
         "sequences": sequences,
+        "sequence_lengths": result_data["metadata"]["sequence_lengths"],
         "metadata": result_data["metadata"],
         "output_file": str(output_path) if output_path else None,
         "num_sequences": len(sequences),
-        "processing_time": result_data["metadata"].get("processing_time", 0)
+        "processing_time": result_data["metadata"]["processing_time"],
     }
-
-    # Convert to JSON-safe format for MCP
-    return prepare_result_for_mcp(result)
+    return result
 
 
 # ==============================================================================
@@ -423,11 +443,13 @@ def main():
     parser.add_argument('--output', '-o', help='Output file path')
     parser.add_argument('--config', '-c', help='Config file (JSON)')
     parser.add_argument('--sequences', help='Comma-separated RNA sequences')
-    parser.add_argument('--model-name', default='giga-v1', help='RiNALMo model name')
+    parser.add_argument('--model-name', help='RiNALMo model name')
     parser.add_argument('--device', help='Device (auto, cuda, cpu)')
-    parser.add_argument('--batch-size', type=int, default=8, help='Batch size')
-    parser.add_argument('--format', default='npz', choices=['npz', 'json'],
+    parser.add_argument('--batch-size', type=int, help='Batch size')
+    parser.add_argument('--format', choices=['npz', 'json'],
                        help='Output format')
+    parser.add_argument('--use-mock', action='store_true', default=None,
+                       help='Use deterministic mock model')
 
     args = parser.parse_args()
 
@@ -442,21 +464,16 @@ def main():
     if not args.input and not args.sequences:
         parser.error("Either --input or --sequences must be provided")
 
-    # Load config if provided
-    config = None
-    if args.config:
-        config = load_json(args.config)
-
-    # Override config with CLI args
-    cli_config = {}
-    if args.model_name != 'giga-v1':
-        cli_config['model_name'] = args.model_name
-    if args.device:
-        cli_config['device'] = args.device
-    if args.batch_size != 8:
-        cli_config['batch_size'] = args.batch_size
-    if args.format != 'npz':
-        cli_config['output_format'] = args.format
+    explicit = {
+        "model_name": args.model_name,
+        "device": args.device,
+        "batch_size": args.batch_size,
+        "output_format": args.format,
+        "use_mock": args.use_mock,
+    }
+    config = build_config(
+        args.config, defaults=DEFAULT_CONFIG, explicit=explicit
+    )
 
     # Parse sequences if provided
     sequences = None
@@ -471,7 +488,6 @@ def main():
             sequences=sequences,
             output_file=args.output,
             config=config,
-            **cli_config
         )
 
         print("\n" + "="*60)

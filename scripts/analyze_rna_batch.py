@@ -17,6 +17,7 @@ Example:
 # Minimal Imports (only essential packages)
 # ==============================================================================
 import argparse
+import time
 from pathlib import Path
 from typing import Union, Optional, Dict, Any, List
 import json
@@ -29,8 +30,9 @@ import pandas as pd
 
 # Local shared library
 from lib.alphabet import Alphabet
-from lib.io_utils import load_sequences_from_file, save_results, load_json, load_csv, load_fasta
-from lib.model_utils import get_rinalmo_model
+from lib.config_utils import build_config
+from lib.io_utils import load_sequences_from_file, save_results, load_csv
+from lib.path_utils import resolve_allowed_directory
 
 # Import other scripts as modules
 from extract_rna_embeddings import run_extract_rna_embeddings
@@ -146,6 +148,7 @@ def run_analyze_rna_batch(
     input_dir: Union[str, Path],
     output_dir: Optional[Union[str, Path]] = None,
     config: Optional[Dict[str, Any]] = None,
+    input_files: Optional[List[Union[str, Path]]] = None,
     **kwargs
 ) -> Dict[str, Any]:
     """
@@ -169,22 +172,37 @@ def run_analyze_rna_batch(
         >>> result = run_analyze_rna_batch("examples/data", "results/batch")
         >>> print(len(result['file_summaries']))
     """
-    # Setup
+    started_at = time.monotonic()
     config = {**DEFAULT_CONFIG, **(config or {}), **kwargs}
-    input_dir = Path(input_dir)
-    if not input_dir.exists():
+    input_dir = Path(input_dir).expanduser() if input_dir else None
+    if input_files is None and (input_dir is None or not input_dir.exists()):
         raise FileNotFoundError(f"Input directory not found: {input_dir}")
 
     if output_dir:
-        output_dir = Path(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
+        output_dir = resolve_allowed_directory(output_dir, create=True)
 
     print(f"Analyzing RNA sequences from: {input_dir}")
     print(f"Output directory: {output_dir}")
     print(f"Tasks: {config['tasks']}")
 
     # Find sequence files
-    sequence_files = find_sequence_files(input_dir)
+    if input_files is not None:
+        sequence_files = {"fasta": [], "csv": [], "txt": []}
+        for item in input_files:
+            path = Path(item).expanduser()
+            if not path.is_file():
+                raise FileNotFoundError(f"Input file not found: {path}")
+            suffix = path.suffix.lower()
+            if suffix in {".fasta", ".fa", ".fas"}:
+                sequence_files["fasta"].append(path)
+            elif suffix == ".csv":
+                sequence_files["csv"].append(path)
+            elif suffix == ".txt":
+                sequence_files["txt"].append(path)
+            else:
+                raise ValueError(f"Unsupported input file: {path}")
+    else:
+        sequence_files = find_sequence_files(input_dir)
     total_files = sum(len(files) for files in sequence_files.values())
 
     if total_files == 0:
@@ -198,6 +216,7 @@ def run_analyze_rna_batch(
     # Process each file
     all_results = {}
     file_summaries = []
+    processing_errors = []
     all_sequences = []
     all_embeddings = []
 
@@ -320,11 +339,16 @@ def run_analyze_rna_batch(
 
             except Exception as e:
                 print(f"  ❌ Error processing {file_path.name}: {e}")
+                processing_errors.append(
+                    {"file_name": file_path.name, "error": str(e)}
+                )
                 continue
 
     # Global analysis
     print(f"\n--- Global Analysis ---")
     print(f"Total sequences processed: {len(all_sequences)}")
+    if not all_sequences:
+        raise ValueError("No sequences were processed successfully")
 
     # Diversity analysis
     diversity_analysis = analyze_sequence_diversity(all_sequences)
@@ -349,11 +373,16 @@ def run_analyze_rna_batch(
         "file_summaries": file_summaries,
         "diversity_analysis": diversity_analysis,
         "similarity_analysis": similarity_analysis,
+        "errors": processing_errors,
         "metadata": {
             "input_dir": str(input_dir),
+            "input_files": [str(path) for path in input_files] if input_files else None,
             "total_files_processed": len(file_summaries),
             "total_sequences": len(all_sequences),
+            "failed_files": len(processing_errors),
             "tasks": config["tasks"],
+            "use_mock": bool(config.get("use_mock", False)),
+            "processing_time": time.monotonic() - started_at,
             "config": config
         }
     }
@@ -383,44 +412,58 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument('--input', '-i', required=True, help='Input directory with sequence files')
+    parser.add_argument('--input', '-i', help='Input directory with sequence files')
+    parser.add_argument('--input-files', help='Comma-separated input files')
     parser.add_argument('--output', '-o', help='Output directory')
     parser.add_argument('--config', '-c', help='Config file (JSON)')
-    parser.add_argument('--tasks', default='embeddings,secondary_structure,ncrna',
+    parser.add_argument('--tasks',
                        help='Comma-separated tasks to run')
-    parser.add_argument('--model-name', default='giga-v1', help='RiNALMo model name')
+    parser.add_argument('--analysis-type', choices=['embeddings', 'structure', 'classification', 'all'])
+    parser.add_argument('--model-name', help='RiNALMo model name')
     parser.add_argument('--device', help='Device (auto, cuda, cpu)')
-    parser.add_argument('--batch-size', type=int, default=8, help='Batch size')
-    parser.add_argument('--max-sequences', type=int, default=100,
+    parser.add_argument('--batch-size', type=int, help='Batch size')
+    parser.add_argument('--max-sequences', type=int,
                        help='Max sequences per file')
     parser.add_argument('--no-similarity', action='store_true',
                        help='Skip similarity analysis')
-    parser.add_argument('--format', default='npz', choices=['npz', 'json'],
+    parser.add_argument('--format', choices=['npz', 'json'],
                        help='Output format')
+    parser.add_argument('--use-mock', action='store_true', default=None,
+                       help='Use deterministic mock models')
 
     args = parser.parse_args()
+    if not args.input and not args.input_files:
+        parser.error("Either --input or --input-files must be provided")
 
-    # Load config if provided
-    config = None
-    if args.config:
-        config = load_json(args.config)
-
-    # Override config with CLI args
-    cli_config = {}
-    if args.tasks != 'embeddings,secondary_structure,ncrna':
-        cli_config['tasks'] = [task.strip() for task in args.tasks.split(',')]
-    if args.model_name != 'giga-v1':
-        cli_config['model_name'] = args.model_name
-    if args.device:
-        cli_config['device'] = args.device
-    if args.batch_size != 8:
-        cli_config['batch_size'] = args.batch_size
-    if args.max_sequences != 100:
-        cli_config['max_sequences_per_file'] = args.max_sequences
-    if args.no_similarity:
-        cli_config['similarity_analysis'] = False
-    if args.format != 'npz':
-        cli_config['output_format'] = args.format
+    type_to_tasks = {
+        "embeddings": ["embeddings"],
+        "structure": ["secondary_structure"],
+        "classification": ["ncrna", "splice_site", "expression", "ribosome_loading"],
+        "all": ["embeddings", "secondary_structure", "ncrna", "splice_site", "expression", "ribosome_loading"],
+    }
+    tasks = (
+        [task.strip() for task in args.tasks.split(",")]
+        if args.tasks
+        else type_to_tasks.get(args.analysis_type)
+    )
+    explicit = {
+        "tasks": tasks,
+        "model_name": args.model_name,
+        "device": args.device,
+        "batch_size": args.batch_size,
+        "max_sequences_per_file": args.max_sequences,
+        "similarity_analysis": False if args.no_similarity else None,
+        "output_format": args.format,
+        "use_mock": args.use_mock,
+    }
+    config = build_config(
+        args.config, defaults=DEFAULT_CONFIG, explicit=explicit
+    )
+    input_files = (
+        [path.strip() for path in args.input_files.split(",")]
+        if args.input_files
+        else None
+    )
 
     try:
         # Run
@@ -428,20 +471,24 @@ def main():
             input_dir=args.input,
             output_dir=args.output,
             config=config,
-            **cli_config
+            input_files=input_files,
         )
 
         print("\n" + "="*60)
-        print("✅ Batch RNA analysis completed successfully!")
         print(f"   Files processed: {len(result['file_summaries'])}")
         print(f"   Total sequences: {result['metadata']['total_sequences']}")
         print(f"   Tasks completed: {result['metadata']['tasks']}")
+        if result.get("errors"):
+            print(f"   Failed files: {len(result['errors'])}")
+            print("❌ Batch analysis completed with failures")
+            return 1
+        print("✅ Batch RNA analysis completed successfully!")
         print("="*60)
 
         return 0
 
     except Exception as e:
-        print(f"\n❌ Error: {e}")
+        print(f"\n❌ Batch analysis failed: {e}")
         return 1
 
 

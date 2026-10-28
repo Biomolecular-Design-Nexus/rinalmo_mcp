@@ -17,6 +17,7 @@ Example:
 # Minimal Imports (only essential packages)
 # ==============================================================================
 import argparse
+import time
 from pathlib import Path
 from typing import Union, Optional, Dict, Any, List, Tuple
 import json
@@ -28,9 +29,14 @@ import numpy as np
 
 # Local shared library
 from lib.alphabet import Alphabet
-from lib.io_utils import load_sequences_from_file, save_results, load_json
-from lib.model_utils import get_rinalmo_model, lazy_load_downstream_head, load_secondary_structure_utils
-from lib.serialization_utils import prepare_result_for_mcp
+from lib.config_utils import build_config
+from lib.io_utils import load_sequences_from_file, save_results
+from lib.model_utils import (
+    get_default_model_config,
+    get_rinalmo_model,
+    load_task_head,
+    resolve_device,
+)
 
 # ==============================================================================
 # Configuration (extracted from use case)
@@ -48,7 +54,9 @@ DEFAULT_CONFIG = {
 # ==============================================================================
 # Utility Functions (inlined from repo)
 # ==============================================================================
-def simple_prob_mat_to_sec_struct(prob_mat: np.ndarray, threshold: float = 0.5) -> List[Tuple[int, int]]:
+def simple_prob_mat_to_sec_struct(
+    prob_mat: np.ndarray, sequence: str, threshold: float = 0.5
+) -> List[Tuple[int, int]]:
     """
     Convert contact probability matrix to base pairs (simplified version).
 
@@ -59,16 +67,26 @@ def simple_prob_mat_to_sec_struct(prob_mat: np.ndarray, threshold: float = 0.5) 
     Returns:
         List of base pair tuples (i, j)
     """
-    pairs = []
-    seq_len = prob_mat.shape[0]
-
-    # Only consider upper triangle (i < j)
+    sequence = sequence.upper().replace("U", "T")
+    seq_len = min(prob_mat.shape[0], len(sequence))
+    candidates: list[tuple[float, int, int]] = []
+    canonical = {"AT", "TA", "GC", "CG", "GT", "TG"}
     for i in range(seq_len):
-        for j in range(i + 1, seq_len):
-            if prob_mat[i, j] > threshold:
-                pairs.append((i, j))
+        for j in range(i + 5, seq_len):
+            if f"{sequence[i]}{sequence[j]}" not in canonical:
+                continue
+            probability = float(prob_mat[i, j])
+            if probability > threshold:
+                candidates.append((probability, i, j))
 
-    return pairs
+    used: set[int] = set()
+    pairs: List[Tuple[int, int]] = []
+    for _, i, j in sorted(candidates, reverse=True):
+        if i in used or j in used:
+            continue
+        used.update((i, j))
+        pairs.append((i, j))
+    return sorted(pairs)
 
 # ==============================================================================
 # Core Function (main logic extracted from use case)
@@ -102,7 +120,7 @@ def run_predict_rna_secondary_structure(
         >>> result = run_predict_rna_secondary_structure("input.fasta", "structures.npz")
         >>> print(len(result['contact_matrices']))
     """
-    # Setup
+    started_at = time.monotonic()
     config = {**DEFAULT_CONFIG, **(config or {}), **kwargs}
 
     # Load sequences
@@ -124,14 +142,12 @@ def run_predict_rna_secondary_structure(
         print(f"  ... and {len(sequences)-3} more")
 
     # Set device
-    device = config["device"]
-    if device == "auto":
-        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    use_mock = config.get("use_mock", False)
+    device = resolve_device(config, use_mock=use_mock)
     print(f"Using device: {device}")
 
     # Load model and prediction head
     print("Loading RiNALMo model...")
-    use_mock = config.get("use_mock", False)
     model, alphabet = get_rinalmo_model(
         model_name=config["model_name"],
         device=device,
@@ -140,9 +156,13 @@ def run_predict_rna_secondary_structure(
     print("✓ Base model loaded")
 
     print("Loading secondary structure prediction head...")
-    sec_struct_head = lazy_load_downstream_head('SecStructPredictionHead', use_mock=use_mock)
-    sec_struct_head = sec_struct_head.to(device)
-    sec_struct_head.eval()
+    sec_struct_head = load_task_head(
+        "secondary_structure",
+        "SecStructPredictionHead",
+        model_config=get_default_model_config(),
+        use_mock=use_mock,
+        device=device,
+    )
     print("✓ Prediction head loaded")
 
     # Tokenize sequences
@@ -174,13 +194,11 @@ def run_predict_rna_secondary_structure(
                 with torch.cuda.amp.autocast():
                     # Get embeddings
                     outputs = model(batch_tokens)
-                    embeddings = outputs["representation"]
-
-                    # Predict contacts
+                    embeddings = outputs["representation"][:, 1:-1, :]
                     contact_logits = sec_struct_head(embeddings)
             else:
                 outputs = model(batch_tokens)
-                embeddings = outputs["representation"]
+                embeddings = outputs["representation"][:, 1:-1, :]
                 contact_logits = sec_struct_head(embeddings)
 
         # Convert to probabilities
@@ -191,14 +209,14 @@ def run_predict_rna_secondary_structure(
             seq_len = len(seq)
             # Extract relevant part of contact matrix (excluding CLS/EOS tokens)
             # Assuming token indices 1 to seq_len correspond to sequence
-            contact_matrix = contact_probs[i, 1:seq_len+1, 1:seq_len+1].cpu().numpy()
+            contact_matrix = contact_probs[i, :seq_len, :seq_len].cpu().numpy()
 
             if config["include_contact_maps"]:
                 contact_matrices.append(contact_matrix)
 
             # Predict base pairs at different thresholds
             for threshold in config["thresholds"]:
-                pairs = simple_prob_mat_to_sec_struct(contact_matrix, threshold)
+                pairs = simple_prob_mat_to_sec_struct(contact_matrix, seq, threshold)
                 all_base_pairs[threshold].append(pairs)
 
         if num_batches > 1:
@@ -220,6 +238,9 @@ def run_predict_rna_secondary_structure(
             "model_name": config["model_name"],
             "device": device,
             "num_sequences": len(sequences),
+            "sequence_lengths": [len(sequence) for sequence in sequences],
+            "use_mock": use_mock,
+            "processing_time": time.monotonic() - started_at,
             "thresholds": config["thresholds"],
             "config": config
         }
@@ -248,15 +269,16 @@ def run_predict_rna_secondary_structure(
         "contact_matrices": result_data.get("contact_matrices"),
         "base_pairs": all_base_pairs,
         "sequences": sequences,
+        "sequence_lengths": [len(sequence) for sequence in sequences],
         "metadata": result_data["metadata"],
         "output_file": str(output_path) if output_path else None,
         "num_sequences": len(sequences),
-        "total_base_pairs": len(all_base_pairs),
-        "processing_time": result_data["metadata"].get("processing_time", 0)
+        "total_base_pairs": sum(
+            len(pairs) for threshold_pairs in all_base_pairs.values() for pairs in threshold_pairs
+        ),
+        "processing_time": result_data["metadata"]["processing_time"],
     }
-
-    # Convert to JSON-safe format for MCP
-    return prepare_result_for_mcp(result)
+    return result
 
 
 # ==============================================================================
@@ -271,15 +293,17 @@ def main():
     parser.add_argument('--output', '-o', help='Output file path')
     parser.add_argument('--config', '-c', help='Config file (JSON)')
     parser.add_argument('--sequences', help='Comma-separated RNA sequences')
-    parser.add_argument('--model-name', default='giga-v1', help='RiNALMo model name')
+    parser.add_argument('--model-name', help='RiNALMo model name')
     parser.add_argument('--device', help='Device (auto, cuda, cpu)')
-    parser.add_argument('--batch-size', type=int, default=4, help='Batch size')
-    parser.add_argument('--thresholds', default='0.3,0.5,0.7',
+    parser.add_argument('--batch-size', type=int, help='Batch size')
+    parser.add_argument('--thresholds',
                        help='Comma-separated probability thresholds')
-    parser.add_argument('--format', default='npz', choices=['npz', 'json'],
+    parser.add_argument('--format', choices=['npz', 'json'],
                        help='Output format')
     parser.add_argument('--no-contact-maps', action='store_true',
                        help='Skip contact map generation (save memory)')
+    parser.add_argument('--use-mock', action='store_true', default=None,
+                       help='Use deterministic mock model')
 
     args = parser.parse_args()
 
@@ -287,25 +311,23 @@ def main():
     if not args.input and not args.sequences:
         parser.error("Either --input or --sequences must be provided")
 
-    # Load config if provided
-    config = None
-    if args.config:
-        config = load_json(args.config)
-
-    # Override config with CLI args
-    cli_config = {}
-    if args.model_name != 'giga-v1':
-        cli_config['model_name'] = args.model_name
-    if args.device:
-        cli_config['device'] = args.device
-    if args.batch_size != 4:
-        cli_config['batch_size'] = args.batch_size
-    if args.format != 'npz':
-        cli_config['output_format'] = args.format
-    if args.thresholds != '0.3,0.5,0.7':
-        cli_config['thresholds'] = [float(t.strip()) for t in args.thresholds.split(',')]
-    if args.no_contact_maps:
-        cli_config['include_contact_maps'] = False
+    thresholds = (
+        [float(t.strip()) for t in args.thresholds.split(",")]
+        if args.thresholds
+        else None
+    )
+    explicit = {
+        "model_name": args.model_name,
+        "device": args.device,
+        "batch_size": args.batch_size,
+        "output_format": args.format,
+        "thresholds": thresholds,
+        "include_contact_maps": False if args.no_contact_maps else None,
+        "use_mock": args.use_mock,
+    }
+    config = build_config(
+        args.config, defaults=DEFAULT_CONFIG, explicit=explicit
+    )
 
     # Parse sequences if provided
     sequences = None
@@ -319,7 +341,6 @@ def main():
             sequences=sequences,
             output_file=args.output,
             config=config,
-            **cli_config
         )
 
         print("\n" + "="*60)

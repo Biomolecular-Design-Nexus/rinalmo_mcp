@@ -16,6 +16,8 @@ sys.path.insert(0, str(SCRIPT_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from jobs.manager import job_manager
+from lib.config_utils import build_config
+from lib.serialization_utils import prepare_result_for_mcp
 
 # Setup logging
 try:
@@ -120,7 +122,7 @@ def extract_rna_embeddings(
 
     Args:
         input_file: Path to FASTA file with RNA sequences
-        output_file: Optional output directory to save embeddings
+        output_file: Optional output file to save embeddings
         use_mock: Use mock embeddings instead of RNA-FM model (faster, for testing)
         config_file: Optional config file path
 
@@ -140,14 +142,23 @@ def extract_rna_embeddings(
         # Import the script's main function
         from extract_rna_embeddings import run_extract_rna_embeddings
 
+        config = build_config(
+            config_file,
+            defaults={
+                "model_name": "giga-v1",
+                "device": "auto",
+                "batch_size": 8,
+                "use_amp": True,
+                "output_format": "npz",
+            },
+            explicit={"batch_size": batch_size},
+        )
         result = run_extract_rna_embeddings(
             input_file=input_file,
             output_file=output_file,
-            batch_size=batch_size,
-            use_mock=use_mock,
-            config_file=config_file
+            config={**config, "use_mock": use_mock},
         )
-        return {"status": "success", **result}
+        return {"status": "success", **prepare_result_for_mcp(result)}
 
     except FileNotFoundError as e:
         return {"status": "error", "error": f"File not found: {e}"}
@@ -161,7 +172,6 @@ def predict_secondary_structure(
     output_file: Optional[str] = None,
     threshold: float = 0.5,
     use_mock: bool = False,
-    formats: Optional[List[str]] = None,
     config_file: Optional[str] = None
 ) -> dict:
     """
@@ -172,10 +182,9 @@ def predict_secondary_structure(
 
     Args:
         input_file: Path to FASTA file with RNA sequences
-        output_file: Optional output directory to save predictions
+        output_file: Optional output file to save predictions
         threshold: Base-pair probability threshold (default: 0.5)
         use_mock: Use mock predictions instead of RNA-FM model (faster, for testing)
-        formats: List of output formats: ["npy", "txt", "ct"] (default: all)
         config_file: Optional config file path
 
     Returns:
@@ -193,14 +202,25 @@ def predict_secondary_structure(
     try:
         from predict_rna_secondary_structure import run_predict_rna_secondary_structure
 
+        config = build_config(
+            config_file,
+            defaults={
+                "model_name": "giga-v1",
+                "device": "auto",
+                "batch_size": 4,
+                "use_amp": True,
+                "output_format": "npz",
+                "thresholds": [0.3, 0.5, 0.7],
+                "include_contact_maps": True,
+            },
+            explicit={"thresholds": [threshold]},
+        )
         result = run_predict_rna_secondary_structure(
             input_file=input_file,
             output_file=output_file,
-            thresholds=[threshold],  # Convert single threshold to list
-            use_mock=use_mock,
-            config_file=config_file
+            config={**config, "use_mock": use_mock},
         )
-        return {"status": "success", **result}
+        return {"status": "success", **prepare_result_for_mcp(result)}
 
     except FileNotFoundError as e:
         return {"status": "error", "error": f"File not found: {e}"}
@@ -213,9 +233,7 @@ def classify_rna_sequences(
     task: str,
     input_file: str,
     output_file: Optional[str] = None,
-    num_clusters: int = 3,
     use_mock: bool = False,
-    pca_components: int = 50,
     config_file: Optional[str] = None
 ) -> dict:
     """
@@ -227,10 +245,8 @@ def classify_rna_sequences(
     Args:
         task: Classification task ("ncrna", "splice_site", "expression", "ribosome_loading")
         input_file: Path to FASTA file with RNA sequences
-        output_file: Optional output directory to save classifications
-        num_clusters: Number of clusters for K-means (default: 3)
+        output_file: Optional output file to save classifications
         use_mock: Use mock embeddings instead of RNA-FM (faster, for testing)
-        pca_components: Number of PCA components for dimensionality reduction
         config_file: Optional config file path
 
     Returns:
@@ -248,14 +264,23 @@ def classify_rna_sequences(
     try:
         from classify_rna_sequences import run_classify_rna_sequences
 
+        config = build_config(
+            config_file,
+            defaults={
+                "model_name": "giga-v1",
+                "device": "auto",
+                "batch_size": 8,
+                "use_amp": True,
+                "output_format": "npz",
+            },
+        )
         result = run_classify_rna_sequences(
             task=task,
             input_file=input_file,
             output_file=output_file,
-            use_mock=use_mock,
-            config_file=config_file
+            config={**config, "use_mock": use_mock},
         )
-        return {"status": "success", **result}
+        return {"status": "success", **prepare_result_for_mcp(result)}
 
     except FileNotFoundError as e:
         return {"status": "error", "error": f"File not found: {e}"}
@@ -303,6 +328,7 @@ def submit_rna_embeddings(
         args={
             "input_file": input_file,
             "output_dir": output_dir,
+            "use_mock": use_mock,
             "config_file": config_file
         },
         job_name=job_name or f"rna_embeddings_{Path(input_file).name}"
@@ -314,7 +340,6 @@ def submit_secondary_structure(
     output_dir: Optional[str] = None,
     threshold: float = 0.5,
     use_mock: bool = False,
-    formats: Optional[List[str]] = None,
     config_file: Optional[str] = None,
     job_name: Optional[str] = None
 ) -> dict:
@@ -329,7 +354,6 @@ def submit_secondary_structure(
         output_dir: Directory to save outputs
         threshold: Base-pair probability threshold (default: 0.5)
         use_mock: Use mock predictions (faster, for testing)
-        formats: List of output formats: ["npy", "txt", "ct"] (default: all)
         config_file: Optional config file path
         job_name: Optional name for the job
 
@@ -343,7 +367,8 @@ def submit_secondary_structure(
         args={
             "input_file": input_file,
             "output_dir": output_dir,
-            "thresholds": str(threshold),
+            "threshold": threshold,
+            "use_mock": use_mock,
             "config_file": config_file
         },
         job_name=job_name or f"rna_structure_{Path(input_file).name}"
@@ -383,6 +408,7 @@ def submit_rna_classification(
             "task": task,
             "input_file": input_file,
             "output_dir": output_dir,
+            "use_mock": use_mock,
             "config_file": config_file
         },
         job_name=job_name or f"rna_classify_{task}_{Path(input_file).name}"
@@ -414,15 +440,13 @@ def submit_batch_rna_analysis(
     """
     script_path = "analyze_rna_batch.py"
 
-    # Convert list to comma-separated string for CLI
-    inputs_str = ",".join(input_files)
-
     return job_manager.submit_job(
         script_path=script_path,
         args={
-            "input_files": inputs_str,
+            "input_files": input_files,
             "analysis_type": analysis_type,
-            "output_dir": output_dir
+            "output_dir": output_dir,
+            "use_mock": use_mock,
         },
         job_name=job_name or f"batch_rna_{len(input_files)}_files"
     )
