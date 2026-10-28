@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import asyncio
 import subprocess
 import sys
@@ -642,6 +643,23 @@ class CliContractTests(unittest.TestCase):
                 self.assertNotIn(pattern, docs)
         self.assertTrue((ROOT / "configs/cpu_config.json").is_file())
         self.assertTrue((ROOT / "requirements.txt").is_file())
+
+    def test_docs_use_absolute_python_and_targeted_test_discovery(self):
+        docs = "\n".join(
+            (ROOT / name).read_text(encoding="utf-8")
+            for name in [
+                "README.md",
+                "INSTALLATION.md",
+                "scripts/README.md",
+                "configs/README.md",
+                "examples/README.md",
+            ]
+        )
+        bare_python = re.compile(
+            r"(?m)^\s*python(?:3)?\s+(?:-c|scripts/)"
+        )
+        self.assertIsNone(bare_python.search(docs))
+        self.assertNotIn("./env/bin/python -m unittest discover -s tests -v", docs)
 
     def test_historical_reports_do_not_claim_production_readiness(self):
         reports = "\n".join(

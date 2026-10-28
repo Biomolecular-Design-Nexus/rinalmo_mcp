@@ -208,7 +208,7 @@ export RINALMO_DEBUG=1
 ### Validate Output
 ```bash
 # Check generated files
-python -c "
+./env/bin/python -c "
 import numpy as np
 data = np.load('results/embeddings.npz')
 print('Keys:', list(data.keys()))

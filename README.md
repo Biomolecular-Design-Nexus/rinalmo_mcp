@@ -516,7 +516,7 @@ claude mcp add RiNALMo -- $(pwd)/env/bin/python $(pwd)/src/server.py
 **Problem:** Tools not working
 ```bash
 # Test server directly
-./env/bin/python -m unittest discover -s tests -v
+./env/bin/python -m unittest discover -s tests -p 'test_regressions.py' -v
 
 # Check tool availability
 ./env/bin/python -c "

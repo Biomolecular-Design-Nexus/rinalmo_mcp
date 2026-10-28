@@ -239,7 +239,7 @@ with torch.no_grad():
 ../env/bin/python -c "import torch; print(torch.cuda.is_available())"
 
 # Test model loading
-python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
+../env/bin/python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
 ```
 
 ## Citation

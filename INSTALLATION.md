@@ -52,7 +52,7 @@ RiNALMo: /path/to/rinalmo_mcp/env/bin/python /path/to/rinalmo_mcp/src/server.py 
 
 ```bash
 # Run the integration test suite
-./env/bin/python -m unittest discover -s tests -v
+./env/bin/python -m unittest discover -s tests -p 'test_regressions.py' -v
 ```
 
 The command exits nonzero if any test fails.
@@ -214,7 +214,7 @@ $(pwd)/env/bin/python -c "import sys; sys.path.insert(0, 'src'); from jobs.manag
 
 If you encounter issues:
 
-1. **Check test suite**: Run `./env/bin/python -m unittest discover -s tests -v`
+1. **Check test suite**: Run `./env/bin/python -m unittest discover -s tests -p 'test_regressions.py' -v`
 2. **Verify installation**: Follow troubleshooting steps above
 3. **Check logs**: Look in `jobs/*/job.log` for details
 4. **Mock mode**: Use `use_mock=true` to isolate issues
