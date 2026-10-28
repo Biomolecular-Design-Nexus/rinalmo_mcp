@@ -6,17 +6,17 @@ This directory contains practical examples demonstrating the various capabilitie
 
 1. **Setup Environment**:
    ```bash
-   # Activate the RiNALMo conda environment
-   conda activate ./env
-
-   # Or using the full path
-   conda activate /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/env
+   # Use the isolated interpreter directly
+   /data1024/macromnex/runtime/rinalmo_mcp/venv/bin/python --version
+   # Example scripts resolve the upstream checkout at examples/repo/RiNALMo
+   mkdir -p repo
+   ln -sfn ../../repo/RiNALMo repo/RiNALMo
    ```
 
 2. **Run Examples**:
    ```bash
    cd examples/scripts
-   python 1_basic_embeddings.py
+   /data1024/macromnex/runtime/rinalmo_mcp/venv/bin/python 1_basic_embeddings.py
    ```
 
 ## Available Examples
@@ -232,11 +232,11 @@ with torch.no_grad():
 
 ### Environment Issues
 ```bash
-# Check conda environment
-conda info --envs
+# Check the isolated environment
+./env/bin/python --version
 
 # Verify PyTorch CUDA
-python -c "import torch; print(torch.cuda.is_available())"
+../env/bin/python -c "import torch; print(torch.cuda.is_available())"
 
 # Test model loading
 python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
@@ -257,7 +257,7 @@ If you use RiNALMo in your research, please cite:
 
 ## Additional Resources
 
-- **Repository**: [RiNALMo GitHub](https://github.com/ml4bio/RiNALMo)
+- **Repository**: [RiNALMo GitHub](https://github.com/lbcb-sci/RiNALMo)
 - **Documentation**: Detailed API documentation in the main repository
 - **Issues**: Report bugs and feature requests on GitHub
 - **Datasets**: Links to training and evaluation datasets in `rinalmo/resources/`

@@ -1,4 +1,7 @@
-# Step 6: MCP Tools Documentation
+# Step 6: MCP Tools Documentation (Historical, Superseded)
+
+> Superseded: this document predates the audit fixes and is not current
+> acceptance or production-readiness evidence. See `reports/README.md`.
 
 ## Server Information
 - **Server Name**: RNA-FM
@@ -575,7 +578,7 @@ Use cancel_job with job_id "stuck_job_id"
 3. **Custom Model Support**: Load user-provided fine-tuned models
 4. **Batch Optimization**: Improved memory management for large batches
 5. **Results Visualization**: Built-in plotting for structure predictions
-6. **API Rate Limiting**: Request throttling for production use
+6. **API Rate Limiting**: Request throttling for multi-user deployments
 
 ### Performance Improvements
 1. **GPU Memory Optimization**: Dynamic batch sizing
@@ -587,14 +590,17 @@ Use cancel_job with job_id "stuck_job_id"
 
 ## Conclusion
 
-The RNA-FM MCP server successfully provides a comprehensive, production-ready API for RNA sequence analysis. With 12 tools covering both synchronous and asynchronous operations, it handles everything from quick single-sequence analysis to large-scale batch processing.
+The historical RNA-FM MCP server documented 12 tools covering synchronous and
+asynchronous operations. This document does not establish current production or
+scientific readiness.
 
 **Key Achievements:**
 - ✅ **Complete API Coverage**: All 4 original scripts wrapped as MCP tools
 - ✅ **Dual API Design**: Both sync (fast) and async (scalable) interfaces
 - ✅ **Robust Job Management**: Full job lifecycle with persistence
 - ✅ **Error Handling**: Comprehensive error responses and recovery
-- ✅ **Production Ready**: Logging, monitoring, and resource management
+- Historical claim, superseded: this document is not production evidence.
 - ✅ **Documentation**: Complete usage examples and troubleshooting
 
-The server is ready for integration with Claude Desktop, command-line usage, or any MCP-compatible client, providing researchers and developers with powerful RNA analysis capabilities through a standardized interface.
+The historical document describes a standard MCP interface. It does not prove
+current integration readiness or scientific validity.

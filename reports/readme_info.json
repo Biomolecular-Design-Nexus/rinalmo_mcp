@@ -1,7 +1,7 @@
 {
   "project_name": "RiNALMo MCP",
   "description": "Comprehensive RNA sequence analysis using RiNALMo (650M parameter RNA Language Model) through Model Context Protocol (MCP)",
-  "validation_status": "Production Ready (90% test pass rate)",
+  "validation_status": "Historical mock-only audit; superseded by /root/workspace/review report/rinalmo_mcp",
   "installation_date": "2024-12-24",
   "tools": [
     {

@@ -1,0 +1,14 @@
+{
+  "_description": "CPU inference configuration",
+  "model": {
+    "name": "giga-v1",
+    "device": "cpu"
+  },
+  "processing": {
+    "batch_size": 1,
+    "use_amp": false
+  },
+  "output": {
+    "format": "npz"
+  }
+}

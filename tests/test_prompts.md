@@ -24,7 +24,7 @@
 ```json
 {
   "status": "success",
-  "embeddings_shape": [N, 640],
+  "embeddings_shape": [N, padded_length, 1280],
   "num_sequences": X,
   "processing_time": Y.Z
 }

@@ -30,7 +30,7 @@ Common functions are in `scripts/lib/`:
 ### 1. Extract RNA Embeddings
 ```bash
 # Activate environment
-mamba run -p ./env python scripts/extract_rna_embeddings.py \
+./env/bin/python scripts/extract_rna_embeddings.py \
     --input examples/data/demo_sequences.fasta \
     --output results/embeddings.npz \
     --batch-size 8
@@ -38,7 +38,7 @@ mamba run -p ./env python scripts/extract_rna_embeddings.py \
 
 ### 2. Predict Secondary Structure
 ```bash
-mamba run -p ./env python scripts/predict_rna_secondary_structure.py \
+./env/bin/python scripts/predict_rna_secondary_structure.py \
     --input examples/data/demo_sequences.fasta \
     --output results/structures.npz \
     --thresholds 0.3,0.5,0.7
@@ -47,13 +47,13 @@ mamba run -p ./env python scripts/predict_rna_secondary_structure.py \
 ### 3. Classify RNA Sequences
 ```bash
 # ncRNA classification
-mamba run -p ./env python scripts/classify_rna_sequences.py \
+./env/bin/python scripts/classify_rna_sequences.py \
     --task ncrna \
     --input examples/data/ncrna_demo.csv \
     --output results/ncrna_predictions.npz
 
 # Splice site prediction
-mamba run -p ./env python scripts/classify_rna_sequences.py \
+./env/bin/python scripts/classify_rna_sequences.py \
     --task splice_site \
     --input examples/data/splice_sites_demo.csv \
     --output results/splice_predictions.npz
@@ -61,7 +61,7 @@ mamba run -p ./env python scripts/classify_rna_sequences.py \
 
 ### 4. Batch Analysis
 ```bash
-mamba run -p ./env python scripts/analyze_rna_batch.py \
+./env/bin/python scripts/analyze_rna_batch.py \
     --input examples/data \
     --output results/batch_analysis \
     --tasks embeddings,ncrna \
@@ -70,7 +70,7 @@ mamba run -p ./env python scripts/analyze_rna_batch.py \
 
 ### With Custom Configuration
 ```bash
-mamba run -p ./env python scripts/extract_rna_embeddings.py \
+./env/bin/python scripts/extract_rna_embeddings.py \
     --input sequences.fasta \
     --output embeddings.npz \
     --config configs/rna_embeddings_config.json
@@ -90,8 +90,8 @@ mamba run -p ./env python scripts/extract_rna_embeddings.py \
 # For MCP wrapping
 from scripts.extract_rna_embeddings import run_extract_rna_embeddings
 
-result = run_extract_rna_embeddings("input.fasta", "output.npz")
-embeddings = result['embeddings']  # Shape: [N, L, 1280]
+result = run_extract_rna_embeddings(input_file="input.fasta", output_file="output.npz")
+embeddings = result['embeddings']  # Raw ndarray; MCP transport returns shape/stats.
 ```
 
 ### predict_rna_secondary_structure.py
@@ -179,7 +179,7 @@ probabilities = result['probabilities']  # Array [N, num_classes]
 export RINALMO_DEBUG=1
 
 # Check environment
-mamba run -p ./env python -c "import torch; print(f'CUDA: {torch.cuda.is_available()}')"
+./env/bin/python -c "import torch; print(f'CUDA: {torch.cuda.is_available()}')"
 ```
 
 ## Performance Optimization
@@ -199,9 +199,10 @@ mamba run -p ./env python -c "import torch; print(f'CUDA: {torch.cuda.is_availab
 ### Quick Test
 ```bash
 # Test embeddings with small data
-mamba run -p ./env python scripts/extract_rna_embeddings.py \
+./env/bin/python scripts/extract_rna_embeddings.py \
     --sequences "ACUUUGGCCA,CCCGGU" \
-    --output test_output.npz
+    --output test_output.npz \
+    --use-mock
 ```
 
 ### Validate Output

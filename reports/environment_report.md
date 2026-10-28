@@ -286,6 +286,8 @@ conda env create -f repo/RiNALMo/environment.yml -p ./env_new
 - ✅ GPU and CPU inference capabilities confirmed
 - ⚠️ Non-critical flash-attention dependency failed (acceptable)
 
-**Recommendation**: Environment ready for production use. The single failed dependency (flash-attn) does not impact core functionality and can be addressed in future updates if needed.
+**Recommendation**: Historical environment snapshot only. The failed `flash-attn`
+dependency blocks the official real-model import path; this report is not
+current scientific or production-readiness evidence.
 
 **Next Steps**: Proceed with use case extraction and example creation. Environment setup phase is complete and successful.

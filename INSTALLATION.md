@@ -6,7 +6,7 @@ This guide will help you install and configure the RiNALMo MCP server for use wi
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.10+
 - Claude Code CLI installed
 - Git
 
@@ -20,8 +20,14 @@ cd /path/to/your/projects
 # git clone <repository-url>
 cd rinalmo_mcp
 
-# Install Python dependencies
-./env/bin/pip install fastmcp loguru torch numpy
+# Clone upstream and install the pinned environment
+bash quick_setup.sh
+# Or manually:
+git clone https://github.com/lbcb-sci/RiNALMo.git repo/RiNALMo
+git -C repo/RiNALMo checkout 2c2c5c14a5ae609d8c560a5d9ca32e51e0288955
+python3 -m venv env
+./env/bin/pip install -r requirements.txt
+./env/bin/pip install flash-attn==2.3.2
 ```
 
 ### Step 2: Register with Claude Code
@@ -46,16 +52,10 @@ RiNALMo: /path/to/rinalmo_mcp/env/bin/python /path/to/rinalmo_mcp/src/server.py 
 
 ```bash
 # Run the integration test suite
-python test_final.py
+./env/bin/python -m unittest discover -s tests -v
 ```
 
-Expected output:
-```
-🧬 RiNALMo MCP Integration Test Suite
-==================================================
-📊 Pass Rate: 90.0%
-🏭 Production Ready: ✅ YES
-```
+The command exits nonzero if any test fails.
 
 ## 🛠️ Usage Examples
 
@@ -103,15 +103,30 @@ Try to analyze a non-existent file: /fake/path.fasta
 Use extract_rna_embeddings with input_file='examples/data/demo_sequences.fasta' and use_mock=true
 ```
 
-### Real Mode (Production Analysis)
-- **Requires RiNALMo model** installation
+### Real Mode (Scientific Validation)
+- **Requires RiNALMo base model and a task-specific fine-tuned checkpoint**
 - **Longer execution** times
 - **Actual scientific** results
-- **Use case**: Production analysis, research
+- **Use case**: Scientific validation when the base model and matching task checkpoint are available
 
 ```
 Use extract_rna_embeddings with input_file='examples/data/demo_sequences.fasta' and use_mock=false
 ```
+
+Set the corresponding fine-tuned checkpoint before using a downstream task:
+
+```bash
+export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ss_ft.pt
+export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ncrna_ft.pt
+export RINALMO_SPLICE_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_splice_ft.pt
+export RINALMO_EXPRESSION_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_expression_ft.pt
+export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_mrl_ft.pt
+export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp
+export RINALMO_ALLOWED_ROOTS=/data1024/macromnex
+```
+
+If a checkpoint is absent, the tool returns an error instead of constructing a
+random prediction head.
 
 ## 🔧 Available Tools
 
@@ -148,7 +163,7 @@ $(pwd)/env/bin/python -c "import sys; sys.path.insert(0, 'src'); from server imp
 ### Tools Not Found
 ```bash
 # Check tool registration
-$(pwd)/env/bin/python -c "import sys; sys.path.insert(0, 'src'); from server import mcp; tools = mcp._tool_manager._tools; print(f'Found {len(tools)} tools')"
+$(pwd)/env/bin/python -c "import asyncio, sys; sys.path.insert(0, 'src'); from server import mcp; print(f'Found {len(asyncio.run(mcp.get_tools()))} tools')"
 ```
 
 ### Claude Code Connection Issues
@@ -178,8 +193,8 @@ $(pwd)/env/bin/python -c "import sys; sys.path.insert(0, 'src'); from jobs.manag
 - Mock mode provides consistent, predictable results
 - Perfect for CI/CD and automated testing
 
-### For Production Analysis
-- Use `use_mock=false` for real scientific results
+### For Scientific Validation
+- Use `use_mock=false` with the correct task checkpoint for real scientific results
 - Submit long-running jobs using `submit_*` functions
 - Monitor progress with `get_job_status`
 
@@ -199,7 +214,7 @@ $(pwd)/env/bin/python -c "import sys; sys.path.insert(0, 'src'); from jobs.manag
 
 If you encounter issues:
 
-1. **Check test suite**: Run `python test_final.py`
+1. **Check test suite**: Run `./env/bin/python -m unittest discover -s tests -v`
 2. **Verify installation**: Follow troubleshooting steps above
 3. **Check logs**: Look in `jobs/*/job.log` for details
 4. **Mock mode**: Use `use_mock=true` to isolate issues

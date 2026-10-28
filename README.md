@@ -51,10 +51,11 @@ RiNALMo MCP provides access to state-of-the-art RNA sequence analysis capabiliti
 ## Installation
 
 ### Prerequisites
-- Conda or Mamba (mamba recommended for faster installation)
-- Python 3.10+ (3.11.5 recommended)
-- CUDA GPU with 8GB+ VRAM (optional but recommended)
-- ~15-20GB disk space for full installation
+- Python 3.10+
+- Git
+- CUDA 11.8-compatible GPU for real inference (mock mode works on CPU)
+- `flash-attn==2.3.2` compatible with the installed PyTorch/CUDA toolchain for real inference
+- At least 20GB free on `/data1024` (or `RINALMO_WORK_ROOT`) for the environment and model
 
 ### Quick Setup
 
@@ -65,22 +66,25 @@ cd rinalmo_mcp
 bash quick_setup.sh
 ```
 
-This will automatically create the environment using RiNALMo's environment.yml and install MCP dependencies.
+The script clones the official `lbcb-sci/RiNALMo` commit
+`2c2c5c14a5ae609d8c560a5d9ca32e51e0288955`, creates an isolated venv,
+and installs `requirements.txt`.
 
 ### Manual Installation (Alternative)
 
 If you prefer manual installation:
 
 ```bash
-# Create conda environment from RiNALMo's environment file
-mamba env create -f repo/RiNALMo/environment.yml -p ./env
-mamba activate ./env
-
-# Install MCP dependencies
-pip install fastmcp loguru --ignore-installed
+git clone https://github.com/lbcb-sci/RiNALMo.git repo/RiNALMo
+git -C repo/RiNALMo checkout 2c2c5c14a5ae609d8c560a5d9ca32e51e0288955
+python3 -m venv env
+./env/bin/python -m pip install -r requirements.txt
+./env/bin/python -m pip install flash-attn==2.3.2
 ```
 
-**Note**: The environment setup installs 137 out of 138 dependencies (99.3% success). The only failed dependency (flash-attn) is non-critical.
+`flash-attn` is required by the official RiNALMo import path. If it cannot be
+built for the installed CUDA toolchain, real inference is blocked; mock mode
+still works and must not be reported as scientific validation.
 
 ---
 
@@ -102,25 +106,22 @@ You can use the scripts directly without MCP for local processing.
 #### RNA Embeddings Extraction
 
 ```bash
-# Activate environment
-mamba activate ./env
-
 # Extract embeddings from demo sequences
-python scripts/extract_rna_embeddings.py \
+./env/bin/python scripts/extract_rna_embeddings.py \
   --input examples/data/demo_sequences.fasta \
-  --output results/embeddings \
+  --output results/embeddings.npz \
   --batch-size 8
 
 # With mock mode (faster, for testing)
-python scripts/extract_rna_embeddings.py \
+./env/bin/python scripts/extract_rna_embeddings.py \
   --input examples/data/demo_sequences.fasta \
-  --output results/embeddings \
+  --output results/embeddings.npz \
   --use-mock
 ```
 
 **Parameters:**
 - `--input, -i`: Path to FASTA file with RNA sequences (required)
-- `--output, -o`: Output directory to save embeddings (default: results/)
+- `--output, -o`: Output file, normally `.npz` or `.json`
 - `--batch-size`: Processing batch size (default: 8)
 - `--use-mock`: Use mock model for testing (default: false)
 - `--config`: Path to config file (optional)
@@ -128,9 +129,9 @@ python scripts/extract_rna_embeddings.py \
 #### Secondary Structure Prediction
 
 ```bash
-python scripts/predict_rna_secondary_structure.py \
+./env/bin/python scripts/predict_rna_secondary_structure.py \
   --input examples/data/demo_sequences.fasta \
-  --output results/structures \
+  --output results/structures.npz \
   --thresholds 0.3,0.5,0.7 \
   --batch-size 2
 ```
@@ -139,10 +140,10 @@ python scripts/predict_rna_secondary_structure.py \
 
 ```bash
 # ncRNA classification
-python scripts/classify_rna_sequences.py \
+./env/bin/python scripts/classify_rna_sequences.py \
   --task ncrna \
   --input examples/data/ncrna_demo.csv \
-  --output results/classification
+  --output results/classification.npz
 
 # Other available tasks: splice_site, expression, ribosome_loading
 ```
@@ -150,7 +151,7 @@ python scripts/classify_rna_sequences.py \
 #### Batch Analysis
 
 ```bash
-python scripts/analyze_rna_batch.py \
+./env/bin/python scripts/analyze_rna_batch.py \
   --input examples/data \
   --output results/batch_analysis \
   --tasks embeddings,ncrna \
@@ -296,8 +297,8 @@ These tools return results immediately (< 10 minutes):
 | Tool | Description | Parameters |
 |------|-------------|------------|
 | `extract_rna_embeddings` | Extract 1280-dimensional RNA embeddings | `input_file`, `output_file`, `batch_size`, `use_mock`, `config_file` |
-| `predict_secondary_structure` | Predict RNA secondary structures | `input_file`, `output_file`, `threshold`, `use_mock`, `formats`, `config_file` |
-| `classify_rna_sequences` | Multi-task RNA classification | `task`, `input_file`, `output_file`, `num_clusters`, `use_mock`, `pca_components`, `config_file` |
+| `predict_secondary_structure` | Predict RNA secondary structures | `input_file`, `output_file`, `threshold`, `use_mock`, `config_file` |
+| `classify_rna_sequences` | Multi-task RNA classification | `task`, `input_file`, `output_file`, `use_mock`, `config_file` |
 
 ### Long-Running Tasks (Submit API)
 
@@ -306,7 +307,7 @@ These tools return a job_id for tracking (> 10 minutes):
 | Tool | Description | Parameters |
 |------|-------------|------------|
 | `submit_rna_embeddings` | Submit embeddings extraction for background processing | `input_file`, `output_dir`, `use_mock`, `config_file`, `job_name` |
-| `submit_secondary_structure` | Submit structure prediction for background processing | `input_file`, `output_dir`, `threshold`, `use_mock`, `formats`, `config_file`, `job_name` |
+| `submit_secondary_structure` | Submit structure prediction for background processing | `input_file`, `output_dir`, `threshold`, `use_mock`, `config_file`, `job_name` |
 | `submit_rna_classification` | Submit classification for background processing | `task`, `input_file`, `output_dir`, `use_mock`, `config_file`, `job_name` |
 | `submit_batch_rna_analysis` | Submit comprehensive batch analysis | `input_files`, `analysis_type`, `output_dir`, `use_mock`, `job_name` |
 
@@ -339,9 +340,9 @@ These tools return a job_id for tracking (> 10 minutes):
 
 **Using Script:**
 ```bash
-python scripts/extract_rna_embeddings.py \
+./env/bin/python scripts/extract_rna_embeddings.py \
   --input examples/data/demo_sequences.fasta \
-  --output results/example1/ \
+  --output results/example1.npz \
   --use-mock
 ```
 
@@ -361,10 +362,10 @@ Use extract_rna_embeddings to process @examples/data/demo_sequences.fasta and sa
 
 **Using Script:**
 ```bash
-python scripts/classify_rna_sequences.py \
+./env/bin/python scripts/classify_rna_sequences.py \
   --task ncrna \
   --input examples/data/ncrna_demo.csv \
-  --output results/example2/ \
+  --output results/example2.npz \
   --use-mock
 ```
 
@@ -384,7 +385,7 @@ Run classify_rna_sequences with task "ncrna" on @examples/data/ncrna_demo.csv us
 
 **Using Script:**
 ```bash
-python scripts/analyze_rna_batch.py \
+./env/bin/python scripts/analyze_rna_batch.py \
   --input examples/data \
   --output results/example3/ \
   --tasks embeddings,ncrna \
@@ -432,8 +433,8 @@ The `configs/` directory contains configuration templates:
 |--------|-------------|------------|
 | `default_config.json` | Base configuration template | 15 parameters |
 | `rna_embeddings_config.json` | Embeddings extraction settings | batch_size, device, pooling |
-| `secondary_structure_config.json` | Structure prediction settings | thresholds, formats, output |
-| `rna_classification_config.json` | Multi-task classification settings | tasks, clustering, PCA |
+| `secondary_structure_config.json` | Structure prediction settings | thresholds, contact maps, output |
+| `rna_classification_config.json` | Multi-task classification settings | task classes, probabilities, metrics |
 | `batch_analysis_config.json` | Batch processing settings | file_types, analysis_options |
 
 ### Config Example
@@ -441,20 +442,33 @@ The `configs/` directory contains configuration templates:
 ```json
 {
   "model": {
-    "batch_size": 8,
+    "name": "giga-v1",
     "device": "auto",
     "use_mock": false
   },
   "processing": {
-    "max_seq_length": 512,
-    "threshold": 0.5
+    "batch_size": 8,
+    "use_amp": true
   },
   "output": {
-    "save_embeddings": true,
-    "save_metadata": true,
-    "formats": ["npz", "json"]
+    "format": "npz"
   }
 }
+```
+
+### Real-Model Checkpoints
+
+Real downstream tools fail closed unless a matching fine-tuned checkpoint is
+configured:
+
+```bash
+export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp
+export RINALMO_ALLOWED_ROOTS=/data1024/macromnex
+export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ss_ft.pt
+export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ncrna_ft.pt
+export RINALMO_SPLICE_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_splice_ft.pt
+export RINALMO_EXPRESSION_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_expression_ft.pt
+export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_mrl_ft.pt
 ```
 
 ---
@@ -466,26 +480,25 @@ The `configs/` directory contains configuration templates:
 **Problem:** Environment not found
 ```bash
 # Recreate environment
-mamba env create -f repo/RiNALMo/environment.yml -p ./env
-mamba activate ./env
+bash quick_setup.sh
 ```
 
 **Problem:** Import errors
 ```bash
 # Verify RiNALMo installation
-python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
+./env/bin/python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
 
 # Check environment
-python -c "import torch, numpy; print(f'PyTorch: {torch.__version__}')"
+./env/bin/python -c "import torch, numpy; print(f'PyTorch: {torch.__version__}')"
 ```
 
 **Problem:** CUDA issues
 ```bash
 # Check CUDA support
-python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
+./env/bin/python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
 
 # Use CPU mode if needed
-python scripts/extract_rna_embeddings.py --input examples/data/demo_sequences.fasta --config configs/cpu_config.json
+./env/bin/python scripts/extract_rna_embeddings.py --input examples/data/demo_sequences.fasta --output results/cpu.npz --config configs/cpu_config.json --use-mock
 ```
 
 ### MCP Issues
@@ -503,12 +516,14 @@ claude mcp add RiNALMo -- $(pwd)/env/bin/python $(pwd)/src/server.py
 **Problem:** Tools not working
 ```bash
 # Test server directly
-python src/server.py --test
+./env/bin/python -m unittest discover -s tests -v
 
 # Check tool availability
-python -c "
-from src.server import mcp
-print(list(mcp._tools.keys()))
+./env/bin/python -c "
+import asyncio, sys
+sys.path.insert(0, 'src')
+from server import mcp
+print(asyncio.run(mcp.get_tools()))
 "
 ```
 
@@ -533,10 +548,10 @@ ls -la jobs/
 **Problem:** Out of memory errors
 ```bash
 # Reduce batch size
-python scripts/extract_rna_embeddings.py --batch-size 2 --input examples/data/demo_sequences.fasta
+./env/bin/python scripts/extract_rna_embeddings.py --batch-size 2 --input examples/data/demo_sequences.fasta
 
 # Use mock mode for testing
-python scripts/extract_rna_embeddings.py --use-mock --input examples/data/demo_sequences.fasta
+./env/bin/python scripts/extract_rna_embeddings.py --use-mock --input examples/data/demo_sequences.fasta
 
 # Monitor GPU memory
 nvidia-smi
@@ -571,13 +586,11 @@ export CUDA_VISIBLE_DEVICES=0
 
 ```bash
 # Activate environment
-mamba activate ./env
-
 # Test basic functionality
-python test_final.py
+./env/bin/python -m unittest discover -s tests -p 'test_regressions.py' -v
 
 # Test individual tools
-python test_tools_working.py
+./env/bin/python tests/test_tools_working.py
 ```
 
 ### Starting Dev Server
@@ -587,7 +600,7 @@ python test_tools_working.py
 fastmcp dev src/server.py
 
 # Test server with mock data
-python scripts/extract_rna_embeddings.py --input examples/data/demo_sequences.fasta --use-mock
+./env/bin/python scripts/extract_rna_embeddings.py --input examples/data/demo_sequences.fasta --use-mock
 ```
 
 ### Mock Mode for Development
@@ -632,7 +645,7 @@ MIT License - See original RiNALMo repository for model licensing details.
 
 ## Credits
 
-Based on [RiNALMo](https://github.com/ml4bio/RiNALMo) - 650M parameter RNA Language Model by ML4Bio team.
+Based on [RiNALMo](https://github.com/lbcb-sci/RiNALMo) - 650M parameter RNA Language Model by the Šikić Lab.
 
 **Original Paper**: "RiNALMo: A General-Purpose RNA Language Model for Molecular Understanding"
 
@@ -646,4 +659,6 @@ For issues and questions:
 3. **Scientific Questions**: Refer to original RiNALMo paper and repository
 4. **Tool Usage**: Use mock mode for testing and development
 
-**Validation Status**: ✅ Production Ready (90% test pass rate)
+**Validation Status**: Mock/contract paths are covered by regression tests. Real-model
+validation is blocked until `flash-attn` and task checkpoints work on the target
+GPU. Do not treat mock or untrained-head output as scientific prediction.

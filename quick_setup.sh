@@ -1,26 +1,38 @@
-#!/bin/bash
-# Quick setup script for RiNALMo MCP
-# Comprehensive RNA sequence analysis using RiNALMo (650M parameter RNA Language Model)
+#!/usr/bin/env bash
+# Reproducible setup for rinalmo_mcp. All generated data stays outside the repo
+# when WORK_ROOT is set to the approved /data1024 location.
+set -euo pipefail
 
-set -e
-cd "$(dirname "$0")"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+WORK_ROOT="${RINALMO_WORK_ROOT:-/data1024/macromnex}"
+UPSTREAM_COMMIT="2c2c5c14a5ae609d8c560a5d9ca32e51e0288955"
+RUNTIME="${RINALMO_RUNTIME_ROOT:-$WORK_ROOT/runtime/rinalmo_mcp}"
+UPSTREAM="$RUNTIME/upstream/RiNALMo"
+ENV_DIR="$RUNTIME/venv"
 
-echo "Setting up RiNALMo MCP..."
+mkdir -p "$RUNTIME/upstream" "$RUNTIME/home" "$WORK_ROOT/cache/pip/rinalmo_mcp"
 
-# Create environment from RiNALMo's environment.yml (requires conda/mamba)
-if [ -f repo/RiNALMo/environment.yml ]; then
-    (command -v mamba >/dev/null 2>&1 && mamba env create -f repo/RiNALMo/environment.yml -p ./env) || \
-    (command -v conda >/dev/null 2>&1 && conda env create -f repo/RiNALMo/environment.yml -p ./env) || \
-    (echo "Warning: Neither mamba nor conda found, cannot create RiNALMo environment" && exit 1)
-else
-    # Fallback: create basic environment
-    (command -v mamba >/dev/null 2>&1 && mamba create -p ./env python=3.10 -y) || \
-    (command -v conda >/dev/null 2>&1 && conda create -p ./env python=3.10 -y) || \
-    (echo "Warning: Neither mamba nor conda found, creating venv instead" && python3 -m venv ./env)
+if [ ! -d "$UPSTREAM/.git" ]; then
+    git clone https://github.com/lbcb-sci/RiNALMo.git "$UPSTREAM"
 fi
+git -C "$UPSTREAM" fetch --depth=1 origin "$UPSTREAM_COMMIT"
+git -C "$UPSTREAM" checkout --detach "$UPSTREAM_COMMIT"
 
-# Install MCP dependencies
-./env/bin/pip install fastmcp loguru --ignore-installed
+python3 -m venv "$ENV_DIR"
+export HOME="$RUNTIME/home"
+export PIP_CACHE_DIR="$WORK_ROOT/cache/pip/rinalmo_mcp"
+export TMPDIR="$WORK_ROOT/tmp/rinalmo_mcp"
+mkdir -p "$TMPDIR"
+"$ENV_DIR/bin/python" -m pip install --upgrade "pip==26.2.2" "setuptools==80.9.0" "wheel==0.45.1"
+"$ENV_DIR/bin/python" -m pip install -r "$ROOT/requirements.txt"
 
-echo "Setup complete for RiNALMo MCP!"
-echo "To activate: conda activate ./env"
+ln -sfn "$UPSTREAM" "$ROOT/repo/RiNALMo" 2>/dev/null || {
+    mkdir -p "$ROOT/repo"
+    ln -sfn "$UPSTREAM" "$ROOT/repo/RiNALMo"
+}
+ln -sfn "$ENV_DIR" "$ROOT/env"
+
+echo "Setup complete."
+echo "Python: $ROOT/env/bin/python"
+echo "Official RiNALMo: $UPSTREAM @ $UPSTREAM_COMMIT"
+echo "Real model still requires flash-attn==2.3.2 and a task checkpoint."

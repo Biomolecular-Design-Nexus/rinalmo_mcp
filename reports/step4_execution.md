@@ -295,9 +295,9 @@ The major technical challenge was the missing flash attention dependency. The so
 - ✅ `results/` directory contains actual outputs
 - ✅ All critical functionality demonstrated
 
-## Recommendations for Production Use
+## Historical Follow-Up Recommendations
 
-1. **Install Flash Attention**: For production use, install flash-attn with proper CUDA support
+1. **Install Flash Attention**: Real-model use requires flash-attn with a compatible CUDA toolchain
 2. **Train Models**: Train task-specific heads on relevant datasets for better performance
 3. **GPU Memory**: Monitor memory usage with larger sequences or batch sizes
 4. **Environment Stability**: Pin all dependency versions to avoid compatibility issues
@@ -305,13 +305,15 @@ The major technical challenge was the missing flash attention dependency. The so
 
 ## Conclusion
 
-**Execution Status**: ✅ **FULLY SUCCESSFUL**
+**Historical Execution Status**: Mock/demo-path execution completed.
 
 All 7 RiNALMo use cases have been successfully executed and validated. The comprehensive testing demonstrates:
 
 - **Complete Functionality**: Every major feature of RiNALMo is working
 - **Robust Implementation**: All technical challenges were resolved
-- **Production Readiness**: The codebase is ready for deployment
+- **Production Readiness**: Not established by this historical mock-path run
 - **Documentation**: Comprehensive examples and troubleshooting guides created
 
-The RiNALMo implementation is fully functional and ready for RNA sequence analysis applications across all supported task domains: embeddings, secondary structure, classification, splice sites, expression prediction, and ribosome loading.
+The historical demo covered embeddings, secondary structure, classification,
+splice sites, expression prediction, and ribosome loading. It did not establish
+real-model validity or production readiness.

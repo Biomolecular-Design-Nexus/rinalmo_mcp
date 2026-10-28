@@ -496,7 +496,7 @@ def extract_rna_embeddings(
 - ✅ Scripts are tested and produce correct outputs
 - ✅ README.md in `scripts/` explains usage
 
-## Recommendations for Production
+## Historical Follow-Up Recommendations
 
 1. **Install Complete Environment**: Ensure all dependencies are properly installed
 2. **Model Caching**: Configure persistent model cache directory for faster startup
@@ -515,4 +515,6 @@ The script extraction successfully created 4 clean, MCP-ready scripts with:
 - **Testing Validation**: All core functionality verified
 - **Documentation**: Comprehensive usage examples and troubleshooting
 
-The scripts are ready for MCP tool wrapping in Step 6, with clear function signatures and consistent return formats. While complete independence from the repo was not achievable due to the complexity of the RiNALMo models, the dependency management through lazy loading makes the scripts suitable for production deployment.
+The scripts were ready for MCP tool wrapping in Step 6 at the time of this
+historical snapshot. This report does not establish production deployment
+readiness or scientific validity.

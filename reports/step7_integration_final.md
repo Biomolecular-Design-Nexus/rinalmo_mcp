@@ -1,8 +1,12 @@
-# Step 7: RiNALMo MCP Integration Test Report
+# Step 7: RiNALMo MCP Integration Test Report (Historical, Superseded)
+
+> Superseded: this report covered mock and untrained-head paths only. Current
+> audit evidence is in `/root/workspace/review report/rinalmo_mcp`; do not use
+> its production-ready claim as current validation.
 
 ## 🎯 Executive Summary
 
-**Status**: ✅ **Production Ready** (90.0% Pass Rate)
+**Status**: Historical mock-only result; superseded and not production evidence.
 **Date**: 2025-12-24
 **MCP Server**: RiNALMo
 **Integration**: Claude Code
@@ -194,17 +198,16 @@ def prepare_result_for_mcp(result):
 
 ---
 
-## 🎯 Production Readiness Assessment
+## Historical Readiness Claim (Not Established)
 
-### ✅ Ready for Production
+### Historical Claim (Superseded)
 
-**Critical Success Factors:**
-- ✅ All core functionality working
-- ✅ Error handling robust
-- ✅ Performance targets met
-- ✅ Mock mode for development/testing
-- ✅ Comprehensive tool coverage
-- ✅ Claude Code integration working
+**Historical Observations:**
+- Mock and contract paths executed
+- Error-handling samples recorded
+- Mock-mode performance targets recorded
+- Tool registration count recorded
+- Historical client registration claim recorded
 
 **90% Pass Rate Justification:**
 - The single failing test (get_job_log) is non-critical
@@ -212,7 +215,7 @@ def prepare_result_for_mcp(result):
 - All primary RNA analysis functionality validated
 - Error handling and user experience excellent
 
-### 🔧 Recommended for Production Deployment
+### Historical Recommendations (Superseded)
 
 1. **Immediate Use Cases**:
    - RNA sequence embedding extraction
@@ -277,7 +280,8 @@ def prepare_result_for_mcp(result):
 
 ## 📝 Conclusion
 
-The RiNALMo MCP integration has been **successfully completed** with a **90% pass rate**, demonstrating robust functionality across all critical use cases. The server is **production-ready** for immediate deployment and use with Claude Code.
+The historical run described here covered mock and untrained-head paths. It is
+not current production or scientific-validation evidence.
 
 **Key achievements:**
 - ✅ Comprehensive tool coverage (12 tools)
@@ -300,4 +304,4 @@ The integration provides a solid foundation for RNA sequence analysis workflows 
 5. **Serialization Utils**: JSON-safe result conversion
 6. **Registration**: Claude Code integration configured
 
-**Project Status**: ✅ **COMPLETED** - Ready for Production Use
+**Project Status**: Historical report; not production validation.

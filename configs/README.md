@@ -14,21 +14,26 @@ This directory contains configuration files for the RiNALMo MCP scripts.
 
 ## Usage
 
+Configuration priority is: built-in defaults < JSON file < environment
+variables < explicit CLI or MCP arguments. Supported environment variables are
+`RINALMO_DEVICE`, `RINALMO_BATCH_SIZE`, `RINALMO_OUTPUT_FORMAT`,
+`RINALMO_USE_AMP`, `RINALMO_USE_MOCK` and `RINALMO_MODEL_CACHE_DIR`.
+
 ### Using Default Configuration
 Scripts will use built-in defaults if no config file is specified:
 ```bash
-python scripts/extract_rna_embeddings.py --input sequences.fasta --output embeddings.npz
+./env/bin/python scripts/extract_rna_embeddings.py --input sequences.fasta --output embeddings.npz
 ```
 
 ### Using Custom Configuration
 ```bash
-python scripts/extract_rna_embeddings.py --input sequences.fasta --output embeddings.npz --config configs/rna_embeddings_config.json
+./env/bin/python scripts/extract_rna_embeddings.py --input sequences.fasta --output embeddings.npz --config configs/rna_embeddings_config.json
 ```
 
 ### Overriding Config Parameters
 You can override specific config parameters via CLI arguments:
 ```bash
-python scripts/extract_rna_embeddings.py --input sequences.fasta --output embeddings.npz --config configs/rna_embeddings_config.json --batch-size 16 --device cuda
+./env/bin/python scripts/extract_rna_embeddings.py --input sequences.fasta --output embeddings.npz --config configs/rna_embeddings_config.json --batch-size 16 --device cuda
 ```
 
 ## Configuration Structure
@@ -161,7 +166,7 @@ Some settings can also be controlled via environment variables:
 ```bash
 export RINALMO_DEVICE=cuda          # Override device setting
 export RINALMO_BATCH_SIZE=16        # Override batch size
-export RINALMO_MODEL_CACHE_DIR=/path/to/cache  # Model cache directory
+export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp
 ```
 
 ## Performance Tuning
