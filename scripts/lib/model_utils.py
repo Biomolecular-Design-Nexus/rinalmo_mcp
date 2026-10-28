@@ -1,306 +1,376 @@
-"""
-Model utilities for RiNALMo MCP scripts.
+"""Model loading helpers with strict mock/real separation."""
 
-These functions provide lazy loading and simplified access to RiNALMo models.
-"""
+from __future__ import annotations
 
+import os
 import sys
-import torch
 from pathlib import Path
-from typing import Tuple, Optional, Any
+from typing import Any, Tuple
+
+import torch
+
+from .alphabet import Alphabet
+from .path_utils import resolve_allowed_directory, resolve_allowed_path
 
 
-# Cache for loaded models to avoid reloading
-_MODEL_CACHE = {}
-_REPO_PATH = None
+_MODEL_CACHE: dict[tuple[str, str, str], tuple[Any, Any]] = {}
+_REPO_PATH: Path | None = None
+_MODEL_DIMS = {"giga-v1": 1280, "mega-v1": 640, "micro-v1": 480}
+_TASK_CHECKPOINT_ENV = {
+    "ncrna": "RINALMO_NCRNA_CHECKPOINT",
+    "splice_site": "RINALMO_SPLICE_CHECKPOINT",
+    "expression": "RINALMO_EXPRESSION_CHECKPOINT",
+    "ribosome_loading": "RINALMO_RIBOSOME_LOADING_CHECKPOINT",
+    "secondary_structure": "RINALMO_SS_CHECKPOINT",
+}
 
 
 def get_repo_path() -> Path:
-    """Get the path to the RiNALMo repository."""
+    """Return the configured/relative official RiNALMo checkout."""
     global _REPO_PATH
     if _REPO_PATH is None:
-        # Look for repo relative to script location
-        script_dir = Path(__file__).parent.parent.parent  # scripts/lib -> scripts -> root
+        script_dir = Path(__file__).resolve().parent.parent.parent
         repo_path = script_dir / "repo" / "RiNALMo"
         if not repo_path.exists():
             raise FileNotFoundError(f"RiNALMo repo not found at: {repo_path}")
-        _REPO_PATH = repo_path
+        _REPO_PATH = resolve_allowed_path(repo_path, must_exist=True)
     return _REPO_PATH
 
 
 def lazy_import_rinalmo():
-    """Lazy import of RiNALMo modules."""
+    """Lazily import the official pretrained-model loader."""
     repo_path = get_repo_path()
     if str(repo_path) not in sys.path:
         sys.path.insert(0, str(repo_path))
-
     try:
-        from rinalmo.pretrained import get_pretrained_model
         from rinalmo.data.alphabet import Alphabet as RepoAlphabet
+        from rinalmo.pretrained import get_pretrained_model
+
         return get_pretrained_model, RepoAlphabet
-    except ImportError as e:
-        raise ImportError(f"Failed to import RiNALMo: {e}")
+    except ImportError as exc:
+        raise ImportError(f"Failed to import RiNALMo: {exc}") from exc
+
+
+def _mock_seed() -> int:
+    try:
+        return int(os.environ.get("RINALMO_MOCK_SEED", "7"))
+    except ValueError as exc:
+        raise ValueError("RINALMO_MOCK_SEED must be an integer") from exc
+
+
+def _randn(shape: tuple[int, ...], device: str) -> torch.Tensor:
+    generator = torch.Generator(device="cpu")
+    generator.manual_seed(_mock_seed())
+    return torch.randn(shape, generator=generator).to(device)
+
+
+class _MockModel:
+    def __init__(self, embedding_dim: int, device: str):
+        self.embedding_dim = embedding_dim
+        self.device = device
+        self.is_mock = True
+
+    def __call__(self, batch: torch.Tensor) -> dict[str, torch.Tensor]:
+        if not isinstance(batch, torch.Tensor) or batch.ndim != 2:
+            raise ValueError("Mock RiNALMo model expects a 2-D token tensor")
+        representation = _randn(
+            (batch.shape[0], batch.shape[1], self.embedding_dim), self.device
+        )
+        return {
+            "representation": representation,
+            "last_hidden_states": representation,
+        }
+
+    def to(self, device: str):
+        self.device = device
+        return self
+
+    def eval(self):
+        return self
 
 
 def get_rinalmo_model(
     model_name: str = "giga-v1",
-    device: Optional[str] = None,
+    device: str | None = None,
     force_reload: bool = False,
-    use_mock: bool = False
+    use_mock: bool = False,
 ) -> Tuple[Any, Any]:
-    """
-    Load RiNALMo pretrained model with caching.
-
-    Args:
-        model_name: Name of the pretrained model
-        device: Device to load model on (auto-detected if None)
-        force_reload: Force reload even if cached
-
-    Returns:
-        Tuple of (model, alphabet)
-    """
-    if device is None:
-        device = "cuda:0" if torch.cuda.is_available() else "cpu"
-
-    cache_key = f"{model_name}_{device}"
-
+    """Load a real or deterministic mock model without cache collisions."""
+    if device is None or device == "auto":
+        device = "cpu" if use_mock else ("cuda:0" if torch.cuda.is_available() else "cpu")
+    mode = "mock" if use_mock else "real"
+    cache_key = (mode, model_name, device)
     if not force_reload and cache_key in _MODEL_CACHE:
         return _MODEL_CACHE[cache_key]
 
-    # Mock mode - return fake model and alphabet
     if use_mock:
-        print("🎭 Using mock RiNALMo model for testing")
+        embedding_dim = _MODEL_DIMS.get(model_name)
+        if embedding_dim is None:
+            raise ValueError(f"Unsupported mock model: {model_name}")
+        result = (_MockModel(embedding_dim=embedding_dim, device=device), Alphabet())
+        _MODEL_CACHE[cache_key] = result
+        return result
 
-        # Create a simple mock model
-        class MockModel:
-            def __init__(self):
-                self.device = device
-                # Create a simple linear layer that returns random embeddings
-                self.embedding_dim = 640  # RiNALMo embedding dimension
-                self.mock_layer = torch.nn.Linear(1, self.embedding_dim)
+    configured_cache = os.environ.get("RINALMO_MODEL_CACHE_DIR")
+    if configured_cache:
+        cache_dir = resolve_allowed_directory(configured_cache, create=True)
+    else:
+        cache_dir = resolve_allowed_directory(
+            Path.home() / ".cache" / "rinalmo_pretrained", create=True
+        )
 
-            def __call__(self, batch):
-                # Handle both tensor input and dictionary input
-                if isinstance(batch, torch.Tensor):
-                    # Direct tensor input: [batch_size, seq_len]
-                    batch_size, max_len = batch.shape
-                    embeddings = torch.randn(batch_size, max_len, self.embedding_dim)
-                    return {'representation': embeddings, 'last_hidden_states': embeddings}
-                elif isinstance(batch, dict) and 'seq' in batch:
-                    # Dictionary input with sequences
-                    batch_size = len(batch['seq'])
-                    max_len = max(len(seq) for seq in batch['seq'])
-                    embeddings = torch.randn(batch_size, max_len, self.embedding_dim)
-                    return {'representation': embeddings, 'last_hidden_states': embeddings}
-                else:
-                    # Fallback - assume single sequence
-                    embeddings = torch.randn(1, 100, self.embedding_dim)  # Default length 100
-                    return {'representation': embeddings, 'last_hidden_states': embeddings}
-
-            def to(self, device):
-                self.device = device
-                return self
-
-            def eval(self):
-                return self
-
-        # Create mock alphabet
-        class MockAlphabet:
-            def __init__(self):
-                # Standard RNA alphabet
-                self.standard_tokens = ['A', 'U', 'G', 'C']
-                self.all_tokens = ['<null_1>', '<pad>', '<eos>', '<unk>'] + self.standard_tokens
-                self.tok_to_idx = {tok: i for i, tok in enumerate(self.all_tokens)}
-                self.prepend_bos = False
-                self.append_eos = True
-
-            def encode(self, seq):
-                # Convert sequence to token indices
-                tokens = list(seq.upper())
-                indices = [self.tok_to_idx.get(tok, self.tok_to_idx['<unk>']) for tok in tokens]
-                if self.append_eos:
-                    indices.append(self.tok_to_idx['<eos>'])
-                return torch.tensor(indices)
-
-            def batch_tokenize(self, sequences, device='cpu'):
-                # Batch tokenize sequences for mock processing
-                tokenized = []
-                for seq in sequences:
-                    tokens = self.encode(seq)
-                    tokenized.append(tokens)
-
-                # Pad sequences to same length
-                max_len = max(len(t) for t in tokenized)
-                padded = torch.zeros(len(tokenized), max_len, dtype=torch.long)
-                for i, tokens in enumerate(tokenized):
-                    padded[i, :len(tokens)] = tokens
-
-                return padded.to(device)
-
-        model = MockModel().to(device)
-        alphabet = MockAlphabet()
-
-        # Cache the mock model
-        _MODEL_CACHE[cache_key] = (model, alphabet)
-        return model, alphabet
-
-    # Lazy import (only if not using mock)
     get_pretrained_model, _ = lazy_import_rinalmo()
+    if getattr(get_pretrained_model, "__module__", "").startswith("rinalmo"):
+        import importlib
 
-    # Load model
+        pretrained = importlib.import_module("rinalmo.pretrained")
+        if configured_cache:
+            pretrained.DEFAULT_CACHE_DIR = cache_dir
     model, alphabet = get_pretrained_model(model_name=model_name)
     model = model.to(device=device)
     model.eval()
+    result = (model, alphabet)
+    _MODEL_CACHE[cache_key] = result
+    return result
 
-    # Cache the model
-    _MODEL_CACHE[cache_key] = (model, alphabet)
 
-    return model, alphabet
+def _task_checkpoint_path(task: str) -> Path:
+    env_name = _TASK_CHECKPOINT_ENV.get(task)
+    if env_name is None:
+        raise ValueError(f"Unknown task checkpoint: {task}")
+    value = os.environ.get(env_name)
+    if not value:
+        raise FileNotFoundError(
+            f"No fine-tuned checkpoint configured for {task}; set {env_name}"
+        )
+    return resolve_allowed_path(value, must_exist=True)
+
+
+def resolve_device(config: Any, use_mock: bool = False) -> str:
+    """Resolve device, keeping mock work off the shared GPU by default."""
+    device = _config_value(config, "model", "device", "auto")
+    if device in (None, "", "auto"):
+        return "cpu" if use_mock else ("cuda:0" if torch.cuda.is_available() else "cpu")
+    return str(device)
+
+
+def _config_value(config: Any, section: str, key: str, default: Any) -> Any:
+    if config is None:
+        return default
+    try:
+        return config[section].get(key, default)
+    except (KeyError, TypeError, AttributeError):
+        try:
+            return config.get(key, default)
+        except AttributeError:
+            return default
+
+
+def _model_dims(model_config: Any) -> tuple[int, int]:
+    embed_dim = int(_config_value(model_config, "model.transformer", "embed_dim", 1280))
+    num_blocks = int(_config_value(model_config, "model.transformer", "num_blocks", 33))
+    return embed_dim, num_blocks
+
+
+class _MockPredictionHead:
+    def __init__(
+        self,
+        head_type: str,
+        *,
+        num_classes: int = 5,
+        embed_dim: int = 1280,
+    ):
+        self.head_type = head_type
+        self.num_classes = num_classes
+        self.embed_dim = embed_dim
+        self.device = "cpu"
+        self.is_mock = True
+
+    def __call__(
+        self, embeddings: torch.Tensor, padding_mask: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        if embeddings.ndim == 2:
+            batch = embeddings.shape[0]
+            seq_len = 1
+        else:
+            batch, seq_len, _ = embeddings.shape
+        if self.head_type == "SecStructPredictionHead":
+            return _randn((batch, seq_len, seq_len), self.device)
+        if self.head_type == "ncRNAClassificationHead":
+            return _randn((batch, self.num_classes), self.device)
+        if self.head_type == "SpliceSitePredictionHead":
+            return _randn((batch, 1), self.device)
+        if self.head_type == "RibosomeLoadingPredictionHead":
+            return _randn((batch,), self.device)
+        raise ValueError(f"Unknown mock head type: {self.head_type}")
+
+    def to(self, device: str):
+        self.device = device
+        return self
+
+    def eval(self):
+        return self
+
+
+def _checkpoint_state(checkpoint_path: Path) -> dict[str, torch.Tensor]:
+    state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    if isinstance(state, dict) and isinstance(state.get("state_dict"), dict):
+        state = state["state_dict"]
+    if not isinstance(state, dict):
+        raise ValueError(f"Checkpoint is not a state dictionary: {checkpoint_path}")
+    stripped: dict[str, torch.Tensor] = {}
+    for key, value in state.items():
+        if "pred_head." in key:
+            stripped[key.split("pred_head.", 1)[1]] = value
+    return stripped or state
+
+
+def _build_real_head(
+    head_type: str,
+    *,
+    embed_dim: int,
+    state: dict[str, torch.Tensor],
+    num_classes: int,
+) -> Any:
+    from rinalmo.model.downstream import (
+        RibosomeLoadingPredictionHead,
+        SecStructPredictionHead,
+        SpliceSitePredictionHead,
+        ncRNAClassificationHead,
+    )
+
+    if head_type == "SecStructPredictionHead":
+        linear = state.get("linear_in.weight")
+        conv_dim = int(linear.shape[0]) if linear is not None else 64
+        blocks = sum(
+            1
+            for key in state
+            if key.startswith("resnet.blocks.") and key.endswith(".conv_net.0.weight")
+        )
+        head = SecStructPredictionHead(
+            embed_dim=embed_dim, num_blocks=blocks or 2, conv_dim=conv_dim
+        )
+    elif head_type == "ncRNAClassificationHead":
+        final = state.get("classifier.2.weight")
+        if final is not None:
+            num_classes = int(final.shape[0])
+        first = state.get("classifier.0.weight")
+        head_dim = int(first.shape[0]) if first is not None else 256
+        head = ncRNAClassificationHead(
+            c_in=embed_dim, embed_dim=head_dim, n_classes=num_classes
+        )
+    elif head_type == "SpliceSitePredictionHead":
+        first = state.get("classifier.0.weight")
+        head_dim = int(first.shape[0]) if first is not None else 128
+        head = SpliceSitePredictionHead(c_in=embed_dim, embed_dim=head_dim)
+    elif head_type == "RibosomeLoadingPredictionHead":
+        first = state.get("linear_in.weight")
+        head_dim = int(first.shape[0]) if first is not None else 32
+        blocks = sum(
+            1
+            for key in state
+            if key.startswith("resnet.blocks.") and key.endswith(".conv_net.0.weight")
+        )
+        head = RibosomeLoadingPredictionHead(
+            c_in=embed_dim, embed_dim=head_dim, num_blocks=blocks or 6
+        )
+    else:
+        raise ValueError(f"Unknown head type: {head_type}")
+    return head
+
+
+def load_task_head(
+    task: str,
+    head_type: str,
+    *,
+    model_config: Any = None,
+    use_mock: bool = False,
+    device: str | None = None,
+    num_classes: int = 5,
+) -> Any:
+    """Load a task head from an explicit checkpoint, or a mock head."""
+    device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    embed_dim, _ = _model_dims(model_config)
+    if use_mock:
+        return _MockPredictionHead(
+            head_type, num_classes=num_classes, embed_dim=embed_dim
+        ).to(device)
+
+    checkpoint = _task_checkpoint_path(task)
+    repo_path = get_repo_path()
+    if str(repo_path) not in sys.path:
+        sys.path.insert(0, str(repo_path))
+    state = _checkpoint_state(checkpoint)
+    head = _build_real_head(
+        head_type,
+        embed_dim=embed_dim,
+        state=state,
+        num_classes=num_classes,
+    )
+    try:
+        head.load_state_dict(state, strict=True)
+    except RuntimeError as exc:
+        raise RuntimeError(f"Checkpoint does not match {head_type}: {checkpoint}") from exc
+    return head.to(device).eval()
 
 
 def lazy_load_downstream_head(
     head_type: str,
-    model_config: Optional[dict] = None,
+    model_config: Any = None,
     use_mock: bool = False,
-    **kwargs
+    *,
+    task: str | None = None,
 ) -> Any:
-    """
-    Lazy load downstream prediction heads.
-
-    Args:
-        head_type: Type of head ('SecStructPredictionHead', 'ncRNAClassificationHead', etc.)
-        model_config: Model configuration dict
-        **kwargs: Additional arguments for the head
-
-    Returns:
-        Instantiated prediction head
-    """
-    # Mock mode - return fake prediction heads
+    """Compatibility wrapper; real mode always requires a task checkpoint."""
     if use_mock:
-        print(f"🎭 Using mock {head_type} for testing")
-
-        # Create mock prediction heads
-        class MockPredictionHead:
-            def __init__(self, head_type):
-                self.head_type = head_type
-                self.device = 'cpu'
-
-            def __call__(self, embeddings):
-                batch_size, seq_len = embeddings.shape[:2]
-
-                if self.head_type == 'SecStructPredictionHead':
-                    # Return mock base pair probability matrix
-                    return torch.rand(batch_size, seq_len, seq_len)
-                elif 'Classification' in self.head_type:
-                    # Return mock classification logits
-                    num_classes = 2  # Binary classification
-                    return torch.rand(batch_size, num_classes)
-                else:
-                    # Generic prediction output
-                    return torch.rand(batch_size, seq_len)
-
-            def to(self, device):
-                self.device = device
-                return self
-
-            def eval(self):
-                return self
-
-        return MockPredictionHead(head_type)
-
-    # Lazy import (only if not using mock)
-    repo_path = get_repo_path()
-    if str(repo_path) not in sys.path:
-        sys.path.insert(0, str(repo_path))
-
-    try:
-        from rinalmo.model.downstream import (
-            SecStructPredictionHead,
-            ncRNAClassificationHead,
-            SpliceSitePredictionHead,
-            RibosomeLoadingPredictionHead
-        )
-        from rinalmo.config import model_config as get_model_config
-    except ImportError as e:
-        raise ImportError(f"Failed to import downstream heads: {e}")
-
-    # Get model config if not provided
-    if model_config is None:
-        model_config = get_model_config("giga")
-
-    # Map head types to classes
-    head_classes = {
-        'SecStructPredictionHead': SecStructPredictionHead,
-        'ncRNAClassificationHead': ncRNAClassificationHead,
-        'SpliceSitePredictionHead': SpliceSitePredictionHead,
-        'RibosomeLoadingPredictionHead': RibosomeLoadingPredictionHead
-    }
-
-    if head_type not in head_classes:
-        raise ValueError(f"Unknown head type: {head_type}. Available: {list(head_classes.keys())}")
-
-    head_class = head_classes[head_type]
-
-    # Create head with config
-    embed_dim = model_config.get('embed_dim', 1280)
-
-    if head_type == 'SecStructPredictionHead':
-        # SecStructPredictionHead needs num_blocks parameter
-        num_blocks = model_config.get('num_blocks', 33)
-        head = head_class(embed_dim=embed_dim, num_blocks=num_blocks, **kwargs)
-
-    elif head_type == 'ncRNAClassificationHead':
-        # ncRNAClassificationHead needs c_in, embed_dim, n_classes
-        c_in = embed_dim
-        head_embed_dim = kwargs.get('head_embed_dim', 256)
-        n_classes = kwargs.get('n_classes', 5)
-        head = head_class(c_in=c_in, embed_dim=head_embed_dim, n_classes=n_classes)
-
-    elif head_type == 'SpliceSitePredictionHead':
-        # SpliceSitePredictionHead needs c_in
-        c_in = embed_dim
-        head = head_class(c_in=c_in, **kwargs)
-
-    elif head_type == 'RibosomeLoadingPredictionHead':
-        # RibosomeLoadingPredictionHead needs c_in
-        c_in = embed_dim
-        head = head_class(c_in=c_in, **kwargs)
-
-    else:
-        head = head_class(embed_dim=embed_dim, **kwargs)
-
-    return head
+        embed_dim, _ = _model_dims(model_config)
+        return _MockPredictionHead(head_type, embed_dim=embed_dim)
+    if task is None:
+        raise ValueError("A task name is required to load a fine-tuned head")
+    return load_task_head(task, head_type, model_config=model_config)
 
 
 def load_secondary_structure_utils():
-    """Lazy load secondary structure utilities."""
     repo_path = get_repo_path()
     if str(repo_path) not in sys.path:
         sys.path.insert(0, str(repo_path))
-
     try:
-        from rinalmo.utils.sec_struct import prob_mat_to_sec_struct, ss_precision, ss_recall, ss_f1
+        from rinalmo.utils.sec_struct import (
+            prob_mat_to_sec_struct,
+            ss_f1,
+            ss_precision,
+            ss_recall,
+        )
+
         return prob_mat_to_sec_struct, ss_precision, ss_recall, ss_f1
-    except ImportError as e:
-        raise ImportError(f"Failed to import secondary structure utils: {e}")
+    except ImportError as exc:
+        raise ImportError(f"Failed to import secondary structure utils: {exc}") from exc
 
 
-def get_default_model_config() -> dict:
-    """Get default RiNALMo model configuration."""
-    repo_path = get_repo_path()
-    if str(repo_path) not in sys.path:
-        sys.path.insert(0, str(repo_path))
-
-    try:
-        from rinalmo.config import model_config
-        return model_config("giga")
-    except ImportError as e:
-        # Fallback minimal config
-        return {
-            'embed_dim': 1280,
-            'num_blocks': 33,
-            'alphabet': {
-                'standard_tkns': ['A', 'C', 'G', 'T', 'I', 'R', 'Y', 'K', 'M', 'S', 'W', 'B', 'D', 'H', 'V', 'N', '-'],
-                'special_tkns': ['<cls>', '<pad>', '<eos>', '<unk>', '<mask>']
-            }
-        }
+def get_default_model_config() -> dict[str, Any]:
+    return {
+        "embed_dim": 1280,
+        "num_blocks": 33,
+        "alphabet": {
+            "standard_tkns": [
+                "A",
+                "C",
+                "G",
+                "T",
+                "I",
+                "R",
+                "Y",
+                "K",
+                "M",
+                "S",
+                "W",
+                "B",
+                "D",
+                "H",
+                "V",
+                "N",
+                "-",
+            ],
+            "special_tkns": ["<cls>", "<pad>", "<eos>", "<unk>", "<mask>"],
+        },
+    }

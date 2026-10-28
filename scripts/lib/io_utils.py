@@ -9,6 +9,39 @@ import numpy as np
 from pathlib import Path
 from typing import List, Dict, Union, Any, Optional
 
+from .path_utils import resolve_allowed_path
+from .serialization_utils import make_json_safe
+
+
+def _secure_npz_value(value: Any) -> Any:
+    """Convert a value to an NPZ-safe object without object/pickle arrays."""
+    if hasattr(value, "cpu") and hasattr(value, "detach"):
+        return value.detach().cpu().numpy()
+    if isinstance(value, np.ndarray):
+        return value
+    if isinstance(value, (list, tuple)) and value and all(
+        isinstance(item, np.ndarray) for item in value
+    ):
+        shapes = {item.shape for item in value}
+        if len(shapes) == 1:
+            return np.stack(value)
+        return np.array(
+            json.dumps([item.tolist() for item in value], ensure_ascii=False)
+        )
+    if isinstance(value, dict):
+        return np.array(json.dumps(make_json_safe(value), ensure_ascii=False))
+    if isinstance(value, (list, tuple)):
+        try:
+            array = np.asarray(value)
+        except ValueError:
+            return np.array(json.dumps(make_json_safe(list(value)), ensure_ascii=False))
+        if array.dtype != object:
+            return array
+        return np.array(json.dumps(make_json_safe(list(value)), ensure_ascii=False))
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return np.array(value)
+    return np.array(str(value))
+
 
 def load_fasta(file_path: Union[str, Path]) -> List[Dict[str, str]]:
     """
@@ -20,7 +53,7 @@ def load_fasta(file_path: Union[str, Path]) -> List[Dict[str, str]]:
     Returns:
         List of dicts with 'id' and 'sequence' keys
     """
-    file_path = Path(file_path)
+    file_path = resolve_allowed_path(file_path, must_exist=False)
     if not file_path.exists():
         raise FileNotFoundError(f"FASTA file not found: {file_path}")
 
@@ -62,7 +95,7 @@ def load_csv(file_path: Union[str, Path]) -> List[Dict[str, Any]]:
     Returns:
         List of dicts with column names as keys
     """
-    file_path = Path(file_path)
+    file_path = resolve_allowed_path(file_path, must_exist=False)
     if not file_path.exists():
         raise FileNotFoundError(f"CSV file not found: {file_path}")
 
@@ -88,6 +121,7 @@ def load_csv(file_path: Union[str, Path]) -> List[Dict[str, Any]]:
 
 def load_json(file_path: Union[str, Path]) -> Dict[str, Any]:
     """Load JSON configuration file."""
+    file_path = resolve_allowed_path(file_path, must_exist=True)
     with open(file_path, 'r') as f:
         return json.load(f)
 
@@ -108,22 +142,13 @@ def save_results(
     Returns:
         Path to saved file
     """
-    output_file = Path(output_file)
+    output_file = resolve_allowed_path(output_file, must_exist=False)
+    if output_file.exists() and output_file.is_dir():
+        raise ValueError(f"Output path must be a file, not a directory: {output_file}")
     output_file.parent.mkdir(parents=True, exist_ok=True)
 
     if format == 'npz':
-        # Convert torch tensors to numpy if needed
-        numpy_data = {}
-        for key, value in data.items():
-            if hasattr(value, 'cpu'):  # torch tensor
-                numpy_data[key] = value.cpu().numpy()
-            elif isinstance(value, np.ndarray):
-                numpy_data[key] = value
-            elif isinstance(value, list) and len(value) > 0 and isinstance(value[0], np.ndarray):
-                # List of numpy arrays - save as object array
-                numpy_data[key] = np.array(value, dtype=object)
-            else:
-                numpy_data[key] = value
+        numpy_data = {key: _secure_npz_value(value) for key, value in data.items()}
 
         np.savez(output_file, **numpy_data)
 
@@ -160,7 +185,7 @@ def load_sequences_from_file(file_path: Union[str, Path]) -> List[str]:
     Returns:
         List of sequence strings
     """
-    file_path = Path(file_path)
+    file_path = resolve_allowed_path(file_path, must_exist=False)
     suffix = file_path.suffix.lower()
 
     if suffix in ['.fasta', '.fa', '.fas']:

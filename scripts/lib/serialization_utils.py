@@ -6,7 +6,7 @@ objects to JSON-safe formats.
 """
 
 import numpy as np
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 
 def make_json_safe(obj: Any) -> Any:
@@ -19,6 +19,8 @@ def make_json_safe(obj: Any) -> Any:
     Returns:
         JSON-safe version of the object
     """
+    if hasattr(obj, "detach") and hasattr(obj, "cpu"):
+        return make_json_safe(obj.detach().cpu().numpy())
     if isinstance(obj, np.ndarray):
         return obj.tolist()
     elif isinstance(obj, (np.integer, np.int64, np.int32)):
@@ -35,7 +37,9 @@ def make_json_safe(obj: Any) -> Any:
         return obj
 
 
-def prepare_result_for_mcp(result: Dict[str, Any]) -> Dict[str, Any]:
+def prepare_result_for_mcp(
+    result: Dict[str, Any], *, include_embeddings: bool = False
+) -> Dict[str, Any]:
     """
     Prepare a result dictionary for MCP serialization.
 
@@ -45,12 +49,10 @@ def prepare_result_for_mcp(result: Dict[str, Any]) -> Dict[str, Any]:
     Returns:
         JSON-safe result dictionary
     """
-    # Create a copy and convert all values
-    safe_result = {}
+    safe_result: Dict[str, Any] = {}
 
     for key, value in result.items():
         if key == "embeddings" and isinstance(value, np.ndarray):
-            # For large embeddings, include shape and basic stats instead of full data
             safe_result["embeddings_shape"] = list(value.shape)
             safe_result["embeddings_dtype"] = str(value.dtype)
             safe_result["embeddings_stats"] = {
@@ -59,16 +61,18 @@ def prepare_result_for_mcp(result: Dict[str, Any]) -> Dict[str, Any]:
                 "min": float(np.min(value)),
                 "max": float(np.max(value))
             }
-            # For small embeddings (< 10k elements), include the data
-            if value.size < 10000:
+            if include_embeddings or value.size < 10000:
                 safe_result["embeddings_data"] = value.tolist()
-        elif key == "contact_matrices" and isinstance(value, np.ndarray):
-            # For contact matrices, include shape and stats
-            safe_result["contact_matrices_shape"] = list(value.shape)
+        elif key == "contact_matrices" and isinstance(value, (list, tuple)):
+            arrays = [np.asarray(item) for item in value]
+            safe_result["contact_matrices"] = [item.tolist() for item in arrays]
+            safe_result["contact_matrices_shape"] = [list(item.shape) for item in arrays]
             safe_result["contact_matrices_stats"] = {
-                "mean": float(np.mean(value)),
-                "max_contacts": int(np.sum(value > 0.5)),
-                "avg_contacts_per_seq": float(np.mean(np.sum(value > 0.5, axis=(1, 2))))
+                "mean": float(np.mean([item.mean() for item in arrays])) if arrays else 0.0,
+                "max_contacts": int(sum(np.sum(item > 0.5) for item in arrays)),
+                "avg_contacts_per_seq": float(np.mean([np.sum(item > 0.5) for item in arrays]))
+                if arrays
+                else 0.0,
             }
         elif key == "predictions" and isinstance(value, np.ndarray):
             # For predictions, convert to list
