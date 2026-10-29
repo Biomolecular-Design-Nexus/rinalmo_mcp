@@ -264,6 +264,12 @@ falls back to upstream standard attention on CPU and pre-Ampere GPUs. A missing
 `flash_attn` package is handled lazily for the standard path; calling a
 FlashAttention kernel without the package still raises an explicit error.
 
+### Fine-Tuned Checkpoints
+Use `--checkpoint PATH` for an explicit checkpoint or the task-specific
+environment variables documented in the main README. Splice-site inference also
+requires `--splice-site-type donor` or `--splice-site-type acceptor` when using
+the two official site-specific weights.
+
 ### Python Path Issues
 ```python
 # If import errors occur, verify repo path

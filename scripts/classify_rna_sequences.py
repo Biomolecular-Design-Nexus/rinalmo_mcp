@@ -61,7 +61,7 @@ TASK_CONFIGS = {
         "head_type": "ncRNAClassificationHead",
         "task_name": "ncRNA Classification",
         "output_type": "classification",
-        "num_classes": 5,  # Typical for ncRNA families
+        "num_classes": 88,  # Official Rfam classification model
         "description": "Classify non-coding RNA into functional families"
     },
     "splice_site": {
@@ -259,6 +259,8 @@ def run_classify_rna_sequences(
         use_mock=use_mock,
         device=device,
         num_classes=task_config.get("num_classes", 5),
+        checkpoint_path=config.get("checkpoint_path"),
+        splice_site_type=config.get("splice_site_type"),
     )
     print("✓ Prediction head loaded")
 
@@ -450,6 +452,11 @@ def main():
                        help='Output format')
     parser.add_argument('--use-mock', action='store_true', default=None,
                        help='Use deterministic mock model')
+    parser.add_argument('--checkpoint',
+                       help='Explicit fine-tuned checkpoint path')
+    parser.add_argument('--splice-site-type',
+                       choices=['donor', 'acceptor'],
+                       help='Splice-site checkpoint branch')
 
     args = parser.parse_args()
 
@@ -470,6 +477,8 @@ def main():
         "batch_size": args.batch_size,
         "output_format": args.format,
         "use_mock": args.use_mock,
+        "checkpoint_path": args.checkpoint,
+        "splice_site_type": args.splice_site_type,
     }
     config = build_config(
         args.config, defaults=DEFAULT_CONFIG, explicit=explicit

@@ -47,7 +47,7 @@ DEFAULT_CONFIG = {
     "batch_size": 4,
     "use_amp": True,
     "output_format": "npz",
-    "thresholds": [0.3, 0.5, 0.7],  # Base-pair probability thresholds
+    "thresholds": None,  # Use checkpoint threshold, then safe defaults
     "include_contact_maps": True
 }
 
@@ -162,7 +162,15 @@ def run_predict_rna_secondary_structure(
         model_config=get_default_model_config(),
         use_mock=use_mock,
         device=device,
+        checkpoint_path=config.get("checkpoint_path"),
     )
+    if config["thresholds"] is None:
+        checkpoint_threshold = getattr(sec_struct_head, "checkpoint_threshold", None)
+        config["thresholds"] = (
+            [checkpoint_threshold]
+            if checkpoint_threshold is not None
+            else [0.3, 0.5, 0.7]
+        )
     print("✓ Prediction head loaded")
 
     # Tokenize sequences
@@ -226,9 +234,17 @@ def run_predict_rna_secondary_structure(
 
     # Show statistics
     if config["include_contact_maps"]:
-        avg_contacts = np.mean([np.sum(mat > 0.5) for mat in contact_matrices])
+        avg_contacts = np.mean(
+            [
+                np.sum(mat > config["thresholds"][0])
+                for mat in contact_matrices
+            ]
+        )
         print(f"Secondary Structure Statistics:")
-        print(f"  Average contacts (p>0.5): {avg_contacts:.1f}")
+        print(
+            f"  Average contacts (p>{config['thresholds'][0]}): "
+            f"{avg_contacts:.1f}"
+        )
         print(f"  Contact matrix shape: {contact_matrices[0].shape}")
 
     # Prepare results
@@ -304,6 +320,8 @@ def main():
                        help='Skip contact map generation (save memory)')
     parser.add_argument('--use-mock', action='store_true', default=None,
                        help='Use deterministic mock model')
+    parser.add_argument('--checkpoint',
+                       help='Explicit fine-tuned checkpoint path')
 
     args = parser.parse_args()
 
@@ -324,6 +342,7 @@ def main():
         "thresholds": thresholds,
         "include_contact_maps": False if args.no_contact_maps else None,
         "use_mock": args.use_mock,
+        "checkpoint_path": args.checkpoint,
     }
     config = build_config(
         args.config, defaults=DEFAULT_CONFIG, explicit=explicit

@@ -332,7 +332,7 @@ These tools return a job_id for tracking (> 10 minutes):
 
 | Task | Description | Output Type | Classes |
 |------|-------------|-------------|---------|
-| `ncrna` | Non-coding RNA classification | 5 classes | tRNA, rRNA, miRNA, snRNA, RNaseP |
+| `ncrna` | Non-coding RNA classification | 88 Rfam classes | Official ncRNA checkpoint |
 | `splice_site` | Splice site prediction | Binary | Splice site or not |
 | `expression` | Gene expression prediction | Continuous | Expression level |
 | `ribosome_loading` | Ribosome loading efficiency | Continuous | Loading percentage |
@@ -471,11 +471,29 @@ configured:
 ```bash
 export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp
 export RINALMO_ALLOWED_ROOTS=/data1024/macromnex
-export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ss_ft.pt
-export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ncrna_ft.pt
-export RINALMO_SPLICE_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_splice_ft.pt
-export RINALMO_EXPRESSION_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_expression_ft.pt
-export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_mrl_ft.pt
+export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ss_bprna_ft.pt
+export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ncrna_class_0_noise_ft.pt
+export RINALMO_SPLICE_ACCEPTOR_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_splice_acceptor_ft.pt
+export RINALMO_SPLICE_DONOR_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_splice_donor_ft.pt
+export RINALMO_SPLICE_SITE_TYPE=donor
+export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_mrl_ft.pt
+```
+
+Official fine-tuned weights are published at
+`https://zenodo.org/records/15043668`. The record includes ten secondary
+structure variants, donor/acceptor splice-site weights, mean ribosome loading,
+and two ncRNA noise variants. It does not include an expression-level
+checkpoint; set `RINALMO_EXPRESSION_CHECKPOINT` only for a user-trained model.
+
+An explicit checkpoint can also be supplied directly:
+
+```bash
+./env/bin/python scripts/classify_rna_sequences.py \
+  --task splice_site \
+  --input examples/data/splice_sites_demo.csv \
+  --checkpoint /data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_splice_donor_ft.pt \
+  --splice-site-type donor \
+  --output results/splice_donor.npz
 ```
 
 ---

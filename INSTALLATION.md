@@ -120,14 +120,18 @@ Use extract_rna_embeddings with input_file='examples/data/demo_sequences.fasta' 
 Set the corresponding fine-tuned checkpoint before using a downstream task:
 
 ```bash
-export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ss_ft.pt
-export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_ncrna_ft.pt
-export RINALMO_SPLICE_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_splice_ft.pt
-export RINALMO_EXPRESSION_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_expression_ft.pt
-export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/rinalmo_giga_mrl_ft.pt
+export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ss_bprna_ft.pt
+export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ncrna_class_0_noise_ft.pt
+export RINALMO_SPLICE_ACCEPTOR_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_splice_acceptor_ft.pt
+export RINALMO_SPLICE_DONOR_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_splice_donor_ft.pt
+export RINALMO_SPLICE_SITE_TYPE=donor
+export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_mrl_ft.pt
 export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp
 export RINALMO_ALLOWED_ROOTS=/data1024/macromnex
 ```
+
+The official Zenodo record does not publish an expression-level checkpoint.
+Set `RINALMO_EXPRESSION_CHECKPOINT` only for a user-trained model.
 
 If a checkpoint is absent, the tool returns an error instead of constructing a
 random prediction head.

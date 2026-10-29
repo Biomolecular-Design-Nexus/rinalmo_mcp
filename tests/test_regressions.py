@@ -238,7 +238,9 @@ class ModelContractTests(unittest.TestCase):
 
     def test_mock_classification_contracts(self):
         sys.path.insert(0, str(SCRIPTS))
+        import classify_rna_sequences as classify
         from classify_rna_sequences import run_classify_rna_sequences
+        self.assertEqual(classify.TASK_CONFIGS["ncrna"]["num_classes"], 88)
 
         expected = {
             "ncrna": (2,),
@@ -255,7 +257,7 @@ class ModelContractTests(unittest.TestCase):
                 )
                 self.assertEqual(tuple(__import__("numpy").asarray(result["predictions"]).shape), prediction_shape)
                 if task == "ncrna":
-                    self.assertEqual(result["probabilities"].shape, (2, 5))
+                    self.assertEqual(result["probabilities"].shape, (2, 88))
                 else:
                     self.assertNotIn("probabilities", result)
 
@@ -293,6 +295,232 @@ class ModelContractTests(unittest.TestCase):
         )
         state = _checkpoint_state(path)
         self.assertEqual(set(state), {"classifier.0.weight"})
+
+    def test_checkpoint_payload_extracts_scaler_and_threshold(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import _checkpoint_payload
+        import torch
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / f"checkpoint-payload-{time.time_ns()}.pt"
+        torch.save(
+            {
+                "lm.embedding.weight": torch.ones(2, 2),
+                "pred_head.linear_out.weight": torch.ones(1, 2),
+                "scaler._mean": torch.tensor([3.5]),
+                "scaler._std": torch.tensor([2.0]),
+                "threshold": 0.65,
+            },
+            path,
+        )
+        payload = _checkpoint_payload(path)
+        self.assertEqual(set(payload["head"]), {"linear_out.weight"})
+        self.assertAlmostEqual(payload["scaler_mean"], 3.5)
+        self.assertAlmostEqual(payload["scaler_std"], 2.0)
+        self.assertAlmostEqual(payload["threshold"], 0.65)
+
+    def test_scaled_prediction_head_unscales_outputs(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import _ScaledPredictionHead
+        import torch
+
+        class Head(torch.nn.Module):
+            def forward(self, x):
+                return x[:, 0]
+
+        head = _ScaledPredictionHead(
+            Head(),
+            mean=torch.tensor([3.5]),
+            std=torch.tensor([2.0]),
+        )
+        result = head(torch.tensor([[1.0], [2.0]]))
+        self.assertTrue(torch.allclose(result, torch.tensor([5.5, 7.5])))
+
+    def test_splice_checkpoint_selection_prefers_site_specific_environment(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import model_utils
+
+        donor = TEST_ROOT / "donor.pt"
+        acceptor = TEST_ROOT / "acceptor.pt"
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        donor.write_bytes(b"donor")
+        acceptor.write_bytes(b"acceptor")
+        previous = {
+            key: os.environ.get(key)
+            for key in (
+                "RINALMO_SPLICE_CHECKPOINT",
+                "RINALMO_SPLICE_DONOR_CHECKPOINT",
+                "RINALMO_SPLICE_ACCEPTOR_CHECKPOINT",
+            )
+        }
+        os.environ.pop("RINALMO_SPLICE_CHECKPOINT", None)
+        os.environ["RINALMO_SPLICE_DONOR_CHECKPOINT"] = str(donor)
+        os.environ["RINALMO_SPLICE_ACCEPTOR_CHECKPOINT"] = str(acceptor)
+        try:
+            self.assertEqual(
+                model_utils._task_checkpoint_path("splice_site", "donor"),
+                donor.resolve(),
+            )
+            self.assertEqual(
+                model_utils._task_checkpoint_path("splice_site", "acceptor"),
+                acceptor.resolve(),
+            )
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def test_classify_passes_splice_checkpoint_configuration(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import classify_rna_sequences as classify
+        import torch
+
+        class Tokenizer:
+            pad_idx = 0
+
+            def batch_tokenize(self, sequences):
+                return [[1] * len(seq) for seq in sequences]
+
+        class Model:
+            def __call__(self, tokens):
+                return {"representation": torch.zeros((*tokens.shape, 4))}
+
+        class Head:
+            def __call__(self, embeddings):
+                return torch.zeros((embeddings.shape[0], 1))
+
+        calls = {}
+        original_model = classify.get_rinalmo_model
+        original_head = classify.load_task_head
+
+        def fake_model(**kwargs):
+            return Model(), Tokenizer()
+
+        def fake_head(*args, **kwargs):
+            calls.update(kwargs)
+            return Head()
+
+        classify.get_rinalmo_model = fake_model
+        classify.load_task_head = fake_head
+        try:
+            classify.run_classify_rna_sequences(
+                task="splice_site",
+                sequences=["ACUUUGGCCA"],
+                config={
+                    "use_mock": False,
+                    "device": "cpu",
+                    "batch_size": 1,
+                    "use_amp": False,
+                    "output_format": "npz",
+                    "splice_site_type": "acceptor",
+                    "checkpoint_path": "/data1024/acceptor.pt",
+                },
+            )
+        finally:
+            classify.get_rinalmo_model = original_model
+            classify.load_task_head = original_head
+        self.assertEqual(calls["splice_site_type"], "acceptor")
+        self.assertEqual(calls["checkpoint_path"], "/data1024/acceptor.pt")
+
+    def test_secondary_structure_passes_checkpoint_path(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import predict_rna_secondary_structure as predict
+        import torch
+
+        class Tokenizer:
+            pad_idx = 0
+
+            def batch_tokenize(self, sequences):
+                return [[1] * len(seq) for seq in sequences]
+
+        class Model:
+            def __call__(self, tokens):
+                return {"representation": torch.zeros((*tokens.shape, 4))}
+
+        class Head:
+            def __call__(self, embeddings):
+                size = embeddings.shape[1]
+                return torch.zeros((1, size, size))
+
+        calls = {}
+        original_model = predict.get_rinalmo_model
+        original_head = predict.load_task_head
+
+        def fake_model(**kwargs):
+            return Model(), Tokenizer()
+
+        def fake_head(*args, **kwargs):
+            calls.update(kwargs)
+            return Head()
+
+        predict.get_rinalmo_model = fake_model
+        predict.load_task_head = fake_head
+        try:
+            predict.run_predict_rna_secondary_structure(
+                sequences=["ACUUUGGCCA"],
+                config={
+                    "use_mock": False,
+                    "device": "cpu",
+                    "batch_size": 1,
+                    "use_amp": False,
+                    "thresholds": [0.5],
+                    "checkpoint_path": "/data1024/ss.pt",
+                },
+            )
+        finally:
+            predict.get_rinalmo_model = original_model
+            predict.load_task_head = original_head
+        self.assertEqual(calls["checkpoint_path"], "/data1024/ss.pt")
+
+    def test_secondary_structure_uses_checkpoint_threshold_by_default(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import predict_rna_secondary_structure as predict
+        import torch
+
+        class Tokenizer:
+            pad_idx = 0
+
+            def batch_tokenize(self, sequences):
+                return [[1] * len(seq) for seq in sequences]
+
+        class Model:
+            def __call__(self, tokens):
+                return {"representation": torch.zeros((*tokens.shape, 4))}
+
+        class Head:
+            checkpoint_threshold = 0.06
+
+            def __call__(self, embeddings):
+                size = embeddings.shape[1]
+                return torch.zeros((1, size, size))
+
+        original_model = predict.get_rinalmo_model
+        original_head = predict.load_task_head
+        predict.get_rinalmo_model = lambda **kwargs: (Model(), Tokenizer())
+        predict.load_task_head = lambda *args, **kwargs: Head()
+        import contextlib
+        import io
+
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                result = predict.run_predict_rna_secondary_structure(
+                    sequences=["ACUUUGGCCA"],
+                    config={
+                        "use_mock": False,
+                        "device": "cpu",
+                        "batch_size": 1,
+                        "use_amp": False,
+                    },
+                )
+        finally:
+            predict.get_rinalmo_model = original_model
+            predict.load_task_head = original_head
+        self.assertEqual(result["metadata"]["thresholds"], [0.06])
+        self.assertIn("Average contacts (p>0.06)", output.getvalue())
+        self.assertNotIn("Average contacts (p>0.06): 0.0", output.getvalue())
 
     def test_result_metrics_have_real_meaning(self):
         sys.path.insert(0, str(SCRIPTS))
@@ -380,6 +608,33 @@ class ConfigAndPathTests(unittest.TestCase):
         self.assertFalse(config["similarity_analysis"])
         self.assertEqual(config["tasks"], ["embeddings", "secondary_structure"])
         self.assertEqual(config["output_format"], "json")
+
+    def test_checkpoint_configuration_is_not_ignored(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.config_utils import build_config, load_config
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / "checkpoint-config.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "checkpoint_path": "/data1024/checkpoint.pt",
+                    "splice_site_type": "acceptor",
+                }
+            )
+        )
+        config = load_config(path)
+        self.assertEqual(config["checkpoint_path"], "/data1024/checkpoint.pt")
+        self.assertEqual(config["splice_site_type"], "acceptor")
+        self.assertNotIn("_ignored_config_keys", config)
+        env_config = build_config(
+            env={
+                "RINALMO_CHECKPOINT": "/data1024/env-checkpoint.pt",
+                "RINALMO_SPLICE_SITE_TYPE": "donor",
+            }
+        )
+        self.assertEqual(env_config["checkpoint_path"], "/data1024/env-checkpoint.pt")
+        self.assertEqual(env_config["splice_site_type"], "donor")
 
     def test_output_paths_are_confined_to_allowed_roots(self):
         sys.path.insert(0, str(SCRIPTS))

@@ -261,8 +261,26 @@ def get_rinalmo_model(
     return result
 
 
-def _task_checkpoint_path(task: str) -> Path:
-    env_name = _TASK_CHECKPOINT_ENV.get(task)
+def _task_checkpoint_path(
+    task: str,
+    splice_site_type: str | None = None,
+) -> Path:
+    if task == "splice_site":
+        site_type = (
+            splice_site_type
+            or os.environ.get("RINALMO_SPLICE_SITE_TYPE")
+            or "donor"
+        ).lower()
+        if site_type not in {"donor", "acceptor"}:
+            raise ValueError("splice_site_type must be 'donor' or 'acceptor'")
+        env_name = {
+            "donor": "RINALMO_SPLICE_DONOR_CHECKPOINT",
+            "acceptor": "RINALMO_SPLICE_ACCEPTOR_CHECKPOINT",
+        }[site_type]
+        if not os.environ.get(env_name):
+            env_name = _TASK_CHECKPOINT_ENV.get(task)
+    else:
+        env_name = _TASK_CHECKPOINT_ENV.get(task)
     if env_name is None:
         raise ValueError(f"Unknown task checkpoint: {task}")
     value = os.environ.get(env_name)
@@ -304,7 +322,7 @@ class _MockPredictionHead:
         self,
         head_type: str,
         *,
-        num_classes: int = 5,
+        num_classes: int = 88,
         embed_dim: int = 1280,
     ):
         self.head_type = head_type
@@ -339,7 +357,7 @@ class _MockPredictionHead:
         return self
 
 
-def _checkpoint_state(checkpoint_path: Path) -> dict[str, torch.Tensor]:
+def _checkpoint_payload(checkpoint_path: Path) -> dict[str, Any]:
     state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     if isinstance(state, dict) and isinstance(state.get("state_dict"), dict):
         state = state["state_dict"]
@@ -349,7 +367,40 @@ def _checkpoint_state(checkpoint_path: Path) -> dict[str, torch.Tensor]:
     for key, value in state.items():
         if "pred_head." in key:
             stripped[key.split("pred_head.", 1)[1]] = value
-    return stripped or state
+    scaler_mean = state.get("scaler._mean")
+    scaler_std = state.get("scaler._std")
+    threshold = state.get("threshold")
+    return {
+        "head": stripped or state,
+        "scaler_mean": (
+            float(scaler_mean.reshape(-1)[0]) if scaler_mean is not None else None
+        ),
+        "scaler_std": (
+            float(scaler_std.reshape(-1)[0]) if scaler_std is not None else None
+        ),
+        "threshold": float(threshold) if threshold is not None else None,
+    }
+
+
+def _checkpoint_state(checkpoint_path: Path) -> dict[str, torch.Tensor]:
+    return _checkpoint_payload(checkpoint_path)["head"]
+
+
+class _ScaledPredictionHead(torch.nn.Module):
+    """Apply a checkpoint's output scaler after the upstream prediction head."""
+
+    def __init__(self, head: torch.nn.Module, *, mean: Any, std: Any):
+        super().__init__()
+        self.head = head
+        self.register_buffer("_mean", torch.as_tensor(mean).reshape(1))
+        self.register_buffer("_std", torch.as_tensor(std).reshape(1))
+
+    def forward(self, x: torch.Tensor, padding_mask: torch.Tensor | None = None):
+        if padding_mask is None:
+            scaled = self.head(x)
+        else:
+            scaled = self.head(x, padding_mask)
+        return scaled * self._std + self._mean
 
 
 def _build_real_head(
@@ -413,7 +464,9 @@ def load_task_head(
     model_config: Any = None,
     use_mock: bool = False,
     device: str | None = None,
-    num_classes: int = 5,
+    num_classes: int = 88,
+    checkpoint_path: str | Path | None = None,
+    splice_site_type: str | None = None,
 ) -> Any:
     """Load a task head from an explicit checkpoint, or a mock head."""
     device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -423,11 +476,16 @@ def load_task_head(
             head_type, num_classes=num_classes, embed_dim=embed_dim
         ).to(device)
 
-    checkpoint = _task_checkpoint_path(task)
+    checkpoint = (
+        resolve_allowed_path(checkpoint_path, must_exist=True)
+        if checkpoint_path is not None
+        else _task_checkpoint_path(task, splice_site_type)
+    )
     repo_path = get_repo_path()
     if str(repo_path) not in sys.path:
         sys.path.insert(0, str(repo_path))
-    state = _checkpoint_state(checkpoint)
+    payload = _checkpoint_payload(checkpoint)
+    state = payload["head"]
     head = _build_real_head(
         head_type,
         embed_dim=embed_dim,
@@ -438,6 +496,14 @@ def load_task_head(
         head.load_state_dict(state, strict=True)
     except RuntimeError as exc:
         raise RuntimeError(f"Checkpoint does not match {head_type}: {checkpoint}") from exc
+    if payload["threshold"] is not None:
+        head.checkpoint_threshold = payload["threshold"]
+    if payload["scaler_mean"] is not None and payload["scaler_std"] is not None:
+        head = _ScaledPredictionHead(
+            head,
+            mean=payload["scaler_mean"],
+            std=payload["scaler_std"],
+        )
     return head.to(device).eval()
 
 

@@ -106,8 +106,7 @@ You can override specific config parameters via CLI arguments:
   "tasks": {
     "ncrna": {
       "enabled": true,
-      "num_classes": 5,
-      "class_names": ["tRNA", "rRNA", "miRNA", "lncRNA", "snoRNA"]
+      "num_classes": 88
     },
     "splice_site": {
       "enabled": true,
