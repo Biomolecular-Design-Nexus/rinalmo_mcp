@@ -15,11 +15,13 @@ import pandas as pd
 from pathlib import Path
 import sys
 
-# Add the repo to Python path for imports
-repo_path = Path(__file__).parent.parent / "repo" / "RiNALMo"
+# Resolve imports from the project checkout and shared loader.
+project_root = Path(__file__).resolve().parents[2]
+repo_path = project_root / "repo" / "RiNALMo"
 sys.path.insert(0, str(repo_path))
+sys.path.insert(0, str(project_root / "scripts"))
 
-from rinalmo.pretrained import get_pretrained_model
+from lib.model_utils import get_rinalmo_model
 
 def read_fasta(file_path):
     """Simple FASTA file reader"""
@@ -65,7 +67,7 @@ def main():
 
     try:
         print(f"\nLoading RiNALMo model...")
-        model, alphabet = get_pretrained_model(model_name="giga-v1")
+        model, alphabet = get_rinalmo_model(model_name="giga-v1", device=device)
         model = model.to(device=device)
         model.eval()
         print("✓ Model loaded successfully")

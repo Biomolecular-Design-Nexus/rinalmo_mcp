@@ -57,13 +57,16 @@ class ModelContractTests(unittest.TestCase):
             return (lambda model_name: (Real(), mock_alphabet)), object
 
         original = model_utils.lazy_import_rinalmo
+        original_supports_flash = model_utils._supports_flash_attention
         model_utils.lazy_import_rinalmo = fake_import
+        model_utils._supports_flash_attention = lambda device: True
         try:
             real_model, _ = model_utils.get_rinalmo_model(
                 device="cpu", use_mock=False
             )
         finally:
             model_utils.lazy_import_rinalmo = original
+            model_utils._supports_flash_attention = original_supports_flash
         self.assertIsNot(real_model, mock_model)
         self.assertIsInstance(real_model, Real)
         self.assertTrue(
@@ -101,14 +104,17 @@ class ModelContractTests(unittest.TestCase):
             return (lambda model_name: (Real(), object())), object
 
         previous_import = model_utils.lazy_import_rinalmo
+        previous_supports_flash = model_utils._supports_flash_attention
         os.environ["HOME"] = str(cache_home)
         model_utils.lazy_import_rinalmo = fake_import
+        model_utils._supports_flash_attention = lambda device: True
         try:
             model, _ = model_utils.get_rinalmo_model(device="cpu", use_mock=False)
             self.assertIsInstance(model, Real)
             self.assertTrue((cache_home / ".cache").is_dir())
         finally:
             model_utils.lazy_import_rinalmo = previous_import
+            model_utils._supports_flash_attention = previous_supports_flash
             if previous_home is None:
                 os.environ.pop("HOME", None)
             else:
@@ -116,6 +122,119 @@ class ModelContractTests(unittest.TestCase):
             if previous_cache is not None:
                 os.environ["RINALMO_MODEL_CACHE_DIR"] = previous_cache
             model_utils._MODEL_CACHE.clear()
+
+    def test_cpu_real_model_uses_standard_attention_loader(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import model_utils
+
+        class Real:
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        calls = {}
+
+        def standard_loader(*, model_name, cache_dir, device):
+            calls.update(model_name=model_name, cache_dir=cache_dir, device=device)
+            return Real(), object()
+
+        model_utils._MODEL_CACHE.clear()
+        original_supports_flash = model_utils._supports_flash_attention
+        original_standard_loader = model_utils._load_standard_attention_model
+        original_lazy_import = model_utils.lazy_import_rinalmo
+        model_utils._supports_flash_attention = lambda device: False
+        model_utils._load_standard_attention_model = standard_loader
+        model_utils.lazy_import_rinalmo = lambda: (_ for _ in ()).throw(
+            AssertionError("flash loader must not be used")
+        )
+        try:
+            model, _ = model_utils.get_rinalmo_model(
+                model_name="giga-v1", device="cpu", use_mock=False
+            )
+        finally:
+            model_utils._supports_flash_attention = original_supports_flash
+            model_utils._load_standard_attention_model = original_standard_loader
+            model_utils.lazy_import_rinalmo = original_lazy_import
+            model_utils._MODEL_CACHE.clear()
+        self.assertIsInstance(model, Real)
+        self.assertEqual(calls["model_name"], "giga-v1")
+        self.assertEqual(calls["device"], "cpu")
+
+    def test_flash_attention_requires_ampere_cuda(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from lib import model_utils
+
+        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=False):
+            self.assertFalse(model_utils._supports_flash_attention("cpu"))
+            self.assertFalse(model_utils._supports_flash_attention("cuda:0"))
+        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), mock.patch.object(
+            model_utils.torch.cuda, "get_device_capability", return_value=(7, 5)
+        ):
+            self.assertFalse(model_utils._supports_flash_attention("cuda:0"))
+        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), mock.patch.object(
+            model_utils.torch.cuda, "get_device_capability", return_value=(8, 0)
+        ):
+            self.assertTrue(model_utils._supports_flash_attention("cuda:0"))
+        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), mock.patch.object(
+            model_utils.torch.cuda, "current_device", return_value=1
+        ), mock.patch.object(
+            model_utils.torch.cuda,
+            "get_device_capability",
+            side_effect=lambda index: (7, 5) if index == 1 else (8, 0),
+        ):
+            self.assertFalse(model_utils._supports_flash_attention("cuda"))
+
+    def test_flash_state_is_split_for_standard_attention(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import _convert_flash_attention_state
+        import torch
+
+        prefix = "transformer.blocks.0.mh_attn"
+        wqkv = torch.arange(24, dtype=torch.float32).reshape(6, 4)
+        out_proj = torch.eye(4)
+        state = {
+            f"{prefix}.Wqkv.weight": wqkv,
+            f"{prefix}.out_proj.weight": out_proj,
+            "embedding.weight": out_proj,
+        }
+        converted = _convert_flash_attention_state(state)
+        self.assertTrue(
+            torch.equal(converted[f"{prefix}.mh_attn.to_q.weight"], wqkv[:2])
+        )
+        self.assertTrue(
+            torch.equal(converted[f"{prefix}.mh_attn.to_k.weight"], wqkv[2:4])
+        )
+        self.assertTrue(
+            torch.equal(converted[f"{prefix}.mh_attn.to_v.weight"], wqkv[4:])
+        )
+        self.assertTrue(
+            torch.equal(converted[f"{prefix}.mh_attn.out_proj.weight"], out_proj)
+        )
+        self.assertIs(converted["embedding.weight"], out_proj)
+        self.assertNotIn(f"{prefix}.Wqkv.weight", converted)
+
+    def test_standard_attention_import_stub_is_lazy_and_explicit(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import _flash_attn_stub_modules
+
+        modules = _flash_attn_stub_modules()
+        self.assertIn("flash_attn", modules)
+        self.assertIn("flash_attn.layers.rotary", modules)
+        self.assertIn("flash_attn.bert_padding", modules)
+        with self.assertRaisesRegex(RuntimeError, "FlashAttention is unavailable"):
+            modules["flash_attn"].flash_attn_qkvpacked_func(object())
+
+    def test_examples_use_project_repo_and_shared_loader(self):
+        for script in sorted((ROOT / "examples" / "scripts").glob("[1-7]_*.py")):
+            with self.subTest(script=script.name):
+                source = script.read_text()
+                self.assertIn('Path(__file__).resolve().parents[2]', source)
+                self.assertIn("from lib.model_utils import get_rinalmo_model", source)
+                self.assertNotIn("examples/repo", source)
+                self.assertNotIn("from rinalmo.pretrained import get_pretrained_model", source)
 
     def test_mock_classification_contracts(self):
         sys.path.insert(0, str(SCRIPTS))

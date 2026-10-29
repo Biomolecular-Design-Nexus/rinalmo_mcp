@@ -53,8 +53,8 @@ RiNALMo MCP provides access to state-of-the-art RNA sequence analysis capabiliti
 ### Prerequisites
 - Python 3.10+
 - Git
-- CUDA 11.8-compatible GPU for real inference (mock mode works on CPU)
-- `flash-attn==2.3.2` compatible with the installed PyTorch/CUDA toolchain for real inference
+- CUDA 11.8-compatible GPU for GPU inference; real CPU inference is supported
+- `flash-attn==2.3.2` is optional and used automatically on Ampere-or-newer GPUs
 - At least 20GB free on `/data1024` (or `RINALMO_WORK_ROOT`) for the environment and model
 
 ### Quick Setup
@@ -79,12 +79,19 @@ git clone https://github.com/lbcb-sci/RiNALMo.git repo/RiNALMo
 git -C repo/RiNALMo checkout 2c2c5c14a5ae609d8c560a5d9ca32e51e0288955
 python3 -m venv env
 ./env/bin/python -m pip install -r requirements.txt
+# Optional acceleration for Ampere-or-newer GPUs:
 ./env/bin/python -m pip install flash-attn==2.3.2
 ```
 
-`flash-attn` is required by the official RiNALMo import path. If it cannot be
-built for the installed CUDA toolchain, real inference is blocked; mock mode
-still works and must not be reported as scientific validation.
+The shared model loader selects FlashAttention on Ampere-or-newer GPUs and
+automatically falls back to the upstream standard-attention implementation on
+CPU and pre-Ampere GPUs such as Tesla T4. The fallback converts the official
+fused `Wqkv` weights into the equivalent `to_q`/`to_k`/`to_v` layout, so it uses
+the same pretrained parameters.
+
+Scientific downstream prediction still requires a matching fine-tuned task
+checkpoint. Mock and untrained-head outputs must not be reported as scientific
+validation.
 
 ---
 
@@ -659,6 +666,9 @@ For issues and questions:
 3. **Scientific Questions**: Refer to original RiNALMo paper and repository
 4. **Tool Usage**: Use mock mode for testing and development
 
-**Validation Status**: Mock/contract paths are covered by regression tests. Real-model
-validation is blocked until `flash-attn` and task checkpoints work on the target
-GPU. Do not treat mock or untrained-head output as scientific prediction.
+**Validation Status**: Mock/contract paths are covered by regression tests.
+Real base-model inference is verified on Tesla T4 through automatic
+standard-attention fallback. Official FlashAttention execution requires
+Ampere-or-newer hardware, and scientific task validation still requires matching
+fine-tuned checkpoints. Do not treat mock or untrained-head output as scientific
+prediction.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import types
 from pathlib import Path
 from typing import Any, Tuple
 
@@ -49,6 +50,125 @@ def lazy_import_rinalmo():
         return get_pretrained_model, RepoAlphabet
     except ImportError as exc:
         raise ImportError(f"Failed to import RiNALMo: {exc}") from exc
+
+
+def _supports_flash_attention(device: str) -> bool:
+    """Return whether FlashAttention 2.x supports the requested CUDA device."""
+    if not str(device).startswith("cuda") or not torch.cuda.is_available():
+        return False
+    try:
+        index = (
+            int(str(device).split(":", 1)[1])
+            if ":" in str(device)
+            else torch.cuda.current_device()
+        )
+        return tuple(torch.cuda.get_device_capability(index)) >= (8, 0)
+    except (IndexError, RuntimeError, ValueError):
+        return False
+
+
+def _convert_flash_attention_state(
+    state: dict[str, torch.Tensor],
+) -> dict[str, torch.Tensor]:
+    """Split official fused-Wqkv attention weights for the standard path."""
+    converted: dict[str, torch.Tensor] = {}
+    for key, value in state.items():
+        if key.endswith(".mh_attn.Wqkv.weight"):
+            prefix = key[: -len(".Wqkv.weight")] + ".mh_attn"
+            query, key_weight, value_weight = value.chunk(3, dim=0)
+            converted[prefix + ".to_q.weight"] = query
+            converted[prefix + ".to_k.weight"] = key_weight
+            converted[prefix + ".to_v.weight"] = value_weight
+        elif key.endswith(".mh_attn.out_proj.weight"):
+            prefix = key[: -len(".out_proj.weight")] + ".mh_attn"
+            converted[prefix + ".out_proj.weight"] = value
+        else:
+            converted[key] = value
+    return converted
+
+
+def _flash_attn_stub_modules() -> dict[str, types.ModuleType]:
+    """Build import-only FlashAttention placeholders for the standard backend."""
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError(
+            "FlashAttention is unavailable; the standard attention backend "
+            "must not call FlashAttention operations."
+        )
+
+    class UnavailableRotaryEmbedding:
+        def __init__(self, *args, **kwargs):
+            unavailable()
+
+    flash_attn = types.ModuleType("flash_attn")
+    flash_attn.__path__ = []
+    flash_attn.flash_attn_qkvpacked_func = unavailable
+    flash_attn.flash_attn_varlen_qkvpacked_func = unavailable
+
+    layers = types.ModuleType("flash_attn.layers")
+    layers.__path__ = []
+    rotary = types.ModuleType("flash_attn.layers.rotary")
+    rotary.RotaryEmbedding = UnavailableRotaryEmbedding
+    layers.rotary = rotary
+
+    bert_padding = types.ModuleType("flash_attn.bert_padding")
+    bert_padding.unpad_input = unavailable
+    bert_padding.pad_input = unavailable
+
+    flash_attn.layers = layers
+    flash_attn.bert_padding = bert_padding
+    return {
+        "flash_attn": flash_attn,
+        "flash_attn.layers": layers,
+        "flash_attn.layers.rotary": rotary,
+        "flash_attn.bert_padding": bert_padding,
+    }
+
+
+def _load_standard_attention_model(
+    *,
+    model_name: str,
+    cache_dir: Path,
+    device: str,
+) -> Tuple[Any, Any]:
+    """Load official weights through upstream non-Flash attention."""
+    repo_path = get_repo_path()
+    if str(repo_path) not in sys.path:
+        sys.path.insert(0, str(repo_path))
+
+    import importlib
+
+    try:
+        pretrained = importlib.import_module("rinalmo.pretrained")
+    except ModuleNotFoundError as exc:
+        missing = exc.name or ""
+        if missing != "flash_attn" and not missing.startswith("flash_attn."):
+            raise
+        sys.modules.update(_flash_attn_stub_modules())
+        pretrained = importlib.import_module("rinalmo.pretrained")
+    config_module = importlib.import_module("rinalmo.config")
+    model_module = importlib.import_module("rinalmo.model.model")
+    alphabet_module = importlib.import_module("rinalmo.data.alphabet")
+
+    pretrained.DEFAULT_CACHE_DIR = cache_dir
+    weights_path = cache_dir / f"{model_name}.pt"
+    if not weights_path.exists():
+        pretrained.download_pretrained_model(model_name, weights_path)
+
+    config = config_module.model_config("giga")
+    config.model.transformer.use_flash_attn = False
+    model = model_module.RiNALMo(config)
+    state = torch.load(weights_path, map_location="cpu", weights_only=True)
+    converted = _convert_flash_attention_state(state)
+    missing, unexpected = model.load_state_dict(converted, strict=False)
+    missing = [key for key in missing if not key.endswith("rotary_emb.inv_freq")]
+    if missing or unexpected:
+        raise RuntimeError(
+            f"Official weights do not match standard attention: "
+            f"missing={missing[:5]} unexpected={unexpected[:5]}"
+        )
+    alphabet = alphabet_module.Alphabet(**config["alphabet"])
+    return model.to(device=device).eval(), alphabet
 
 
 def _mock_seed() -> int:
@@ -119,16 +239,23 @@ def get_rinalmo_model(
             Path.home() / ".cache" / "rinalmo_pretrained", create=True
         )
 
-    get_pretrained_model, _ = lazy_import_rinalmo()
-    if getattr(get_pretrained_model, "__module__", "").startswith("rinalmo"):
-        import importlib
+    if _supports_flash_attention(device):
+        get_pretrained_model, _ = lazy_import_rinalmo()
+        if getattr(get_pretrained_model, "__module__", "").startswith("rinalmo"):
+            import importlib
 
-        pretrained = importlib.import_module("rinalmo.pretrained")
-        if configured_cache:
-            pretrained.DEFAULT_CACHE_DIR = cache_dir
-    model, alphabet = get_pretrained_model(model_name=model_name)
-    model = model.to(device=device)
-    model.eval()
+            pretrained = importlib.import_module("rinalmo.pretrained")
+            if configured_cache:
+                pretrained.DEFAULT_CACHE_DIR = cache_dir
+        model, alphabet = get_pretrained_model(model_name=model_name)
+        model = model.to(device=device)
+        model.eval()
+    else:
+        model, alphabet = _load_standard_attention_model(
+            model_name=model_name,
+            cache_dir=cache_dir,
+            device=device,
+        )
     result = (model, alphabet)
     _MODEL_CACHE[cache_key] = result
     return result

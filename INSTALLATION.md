@@ -27,8 +27,12 @@ git clone https://github.com/lbcb-sci/RiNALMo.git repo/RiNALMo
 git -C repo/RiNALMo checkout 2c2c5c14a5ae609d8c560a5d9ca32e51e0288955
 python3 -m venv env
 ./env/bin/pip install -r requirements.txt
+# Optional acceleration on Ampere-or-newer GPUs:
 ./env/bin/pip install flash-attn==2.3.2
 ```
+
+The loader automatically uses standard attention on CPU and pre-Ampere GPUs.
+No manual source patch or GPU-specific model conversion is required.
 
 ### Step 2: Register with Claude Code
 

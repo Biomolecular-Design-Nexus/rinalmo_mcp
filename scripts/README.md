@@ -258,11 +258,11 @@ If the RiNALMo repo is updated:
 
 ## Troubleshooting
 
-### Flash Attention Warning
-```
-Warning: flash_attn not available, using standard attention
-```
-This is expected and doesn't affect functionality.
+### Attention Backend
+The shared loader uses FlashAttention automatically on Ampere-or-newer GPUs and
+falls back to upstream standard attention on CPU and pre-Ampere GPUs. A missing
+`flash_attn` package is handled lazily for the standard path; calling a
+FlashAttention kernel without the package still raises an explicit error.
 
 ### Python Path Issues
 ```python

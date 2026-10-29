@@ -8,9 +8,8 @@ This directory contains practical examples demonstrating the various capabilitie
    ```bash
    # Use the isolated interpreter directly
    /data1024/macromnex/runtime/rinalmo_mcp/venv/bin/python --version
-   # Example scripts resolve the upstream checkout at examples/repo/RiNALMo
-   mkdir -p repo
-   ln -sfn ../../repo/RiNALMo repo/RiNALMo
+   # Example scripts resolve the upstream checkout at repo/RiNALMo
+   # and automatically use standard attention on CPU or pre-Ampere GPUs.
    ```
 
 2. **Run Examples**:

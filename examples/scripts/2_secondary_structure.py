@@ -16,11 +16,13 @@ import numpy as np
 from pathlib import Path
 import sys
 
-# Add the repo to Python path for imports
-repo_path = Path(__file__).parent.parent / "repo" / "RiNALMo"
+# Resolve imports from the project checkout and shared loader.
+project_root = Path(__file__).resolve().parents[2]
+repo_path = project_root / "repo" / "RiNALMo"
 sys.path.insert(0, str(repo_path))
+sys.path.insert(0, str(project_root / "scripts"))
 
-from rinalmo.pretrained import get_pretrained_model
+from lib.model_utils import get_rinalmo_model
 from rinalmo.model.downstream import SecStructPredictionHead
 from rinalmo.utils.sec_struct import prob_mat_to_sec_struct, ss_precision, ss_recall, ss_f1
 from rinalmo.data.alphabet import Alphabet
@@ -63,7 +65,7 @@ def main():
         print("\nSetting up secondary structure prediction model...")
 
         # Load base RiNALMo model
-        base_model, alphabet = get_pretrained_model(model_name="giga-v1")
+        base_model, alphabet = get_rinalmo_model(model_name="giga-v1", device=device)
         base_model = base_model.to(device=device)
         base_model.eval()
 
