@@ -319,6 +319,60 @@ class ModelContractTests(unittest.TestCase):
         self.assertAlmostEqual(payload["scaler_std"], 2.0)
         self.assertAlmostEqual(payload["threshold"], 0.65)
 
+    def test_checkpoint_payload_extracts_finetuned_base_weights(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.model_utils import _checkpoint_payload
+        import torch
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / f"checkpoint-base-{time.time_ns()}.pt"
+        torch.save(
+            {
+                "lm.embedding.weight": torch.ones(2, 2),
+                "lm.transformer.blocks.0.mh_attn.Wqkv.weight": torch.arange(12).reshape(3, 4),
+                "pred_head.linear_out.weight": torch.ones(1, 2),
+                "scaler._mean": torch.tensor([1.0]),
+                "scaler._std": torch.tensor([1.0]),
+            },
+            path,
+        )
+        payload = _checkpoint_payload(path)
+        self.assertIn("embedding.weight", payload["base_state"])
+        self.assertIn(
+            "transformer.blocks.0.mh_attn.Wqkv.weight", payload["base_state"]
+        )
+        self.assertNotIn("pred_head.linear_out.weight", payload["base_state"])
+
+    def test_checkpoint_base_weights_are_loaded_with_attention_conversion(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from types import SimpleNamespace
+        from lib.model_utils import _load_base_state
+        import torch
+
+        class Model:
+            config = SimpleNamespace(
+                model=SimpleNamespace(
+                    transformer=SimpleNamespace(use_flash_attn=False)
+                )
+            )
+
+            def __init__(self):
+                self.loaded = None
+
+            def load_state_dict(self, state, strict=False):
+                self.loaded = state
+                return [], []
+
+        model = Model()
+        state = {
+            "transformer.blocks.0.mh_attn.Wqkv.weight": torch.arange(12).reshape(3, 4)
+        }
+        _load_base_state(model, state)
+        self.assertIn(
+            "transformer.blocks.0.mh_attn.mh_attn.to_q.weight", model.loaded
+        )
+        self.assertNotIn("transformer.blocks.0.mh_attn.Wqkv.weight", model.loaded)
+
     def test_scaled_prediction_head_unscales_outputs(self):
         sys.path.insert(0, str(SCRIPTS))
         from lib.model_utils import _ScaledPredictionHead
@@ -423,6 +477,7 @@ class ModelContractTests(unittest.TestCase):
             classify.load_task_head = original_head
         self.assertEqual(calls["splice_site_type"], "acceptor")
         self.assertEqual(calls["checkpoint_path"], "/data1024/acceptor.pt")
+        self.assertIsNotNone(calls["base_model"])
 
     def test_secondary_structure_passes_checkpoint_path(self):
         sys.path.insert(0, str(SCRIPTS))
@@ -473,6 +528,7 @@ class ModelContractTests(unittest.TestCase):
             predict.get_rinalmo_model = original_model
             predict.load_task_head = original_head
         self.assertEqual(calls["checkpoint_path"], "/data1024/ss.pt")
+        self.assertIsNotNone(calls["base_model"])
 
     def test_secondary_structure_uses_checkpoint_threshold_by_default(self):
         sys.path.insert(0, str(SCRIPTS))

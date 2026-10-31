@@ -261,6 +261,7 @@ def run_classify_rna_sequences(
         num_classes=task_config.get("num_classes", 5),
         checkpoint_path=config.get("checkpoint_path"),
         splice_site_type=config.get("splice_site_type"),
+        base_model=model,
     )
     print("✓ Prediction head loaded")
 

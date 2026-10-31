@@ -163,6 +163,7 @@ def run_predict_rna_secondary_structure(
         use_mock=use_mock,
         device=device,
         checkpoint_path=config.get("checkpoint_path"),
+        base_model=model,
     )
     if config["thresholds"] is None:
         checkpoint_threshold = getattr(sec_struct_head, "checkpoint_threshold", None)

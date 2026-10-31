@@ -364,14 +364,20 @@ def _checkpoint_payload(checkpoint_path: Path) -> dict[str, Any]:
     if not isinstance(state, dict):
         raise ValueError(f"Checkpoint is not a state dictionary: {checkpoint_path}")
     stripped: dict[str, torch.Tensor] = {}
+    base_state: dict[str, torch.Tensor] = {}
     for key, value in state.items():
         if "pred_head." in key:
             stripped[key.split("pred_head.", 1)[1]] = value
+        for prefix in ("lm.", "rinalmo.", "model."):
+            if key.startswith(prefix):
+                base_state[key[len(prefix):]] = value
+                break
     scaler_mean = state.get("scaler._mean")
     scaler_std = state.get("scaler._std")
     threshold = state.get("threshold")
     return {
         "head": stripped or state,
+        "base_state": base_state,
         "scaler_mean": (
             float(scaler_mean.reshape(-1)[0]) if scaler_mean is not None else None
         ),
@@ -380,6 +386,25 @@ def _checkpoint_payload(checkpoint_path: Path) -> dict[str, Any]:
         ),
         "threshold": float(threshold) if threshold is not None else None,
     }
+
+
+def _load_base_state(model: Any, state: dict[str, torch.Tensor]) -> None:
+    """Restore fine-tuned base-model weights, converting FlashAttention keys."""
+    if not state:
+        return
+    config = getattr(model, "config", None)
+    use_flash = bool(
+        getattr(getattr(getattr(config, "model", None), "transformer", None),
+                "use_flash_attn", False)
+    )
+    converted = state if use_flash else _convert_flash_attention_state(state)
+    missing, unexpected = model.load_state_dict(converted, strict=False)
+    missing = [key for key in missing if not key.endswith("rotary_emb.inv_freq")]
+    if missing or unexpected:
+        raise RuntimeError(
+            "Fine-tuned base weights do not match the model: "
+            f"missing={missing[:5]} unexpected={unexpected[:5]}"
+        )
 
 
 def _checkpoint_state(checkpoint_path: Path) -> dict[str, torch.Tensor]:
@@ -467,6 +492,7 @@ def load_task_head(
     num_classes: int = 88,
     checkpoint_path: str | Path | None = None,
     splice_site_type: str | None = None,
+    base_model: Any = None,
 ) -> Any:
     """Load a task head from an explicit checkpoint, or a mock head."""
     device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -486,6 +512,8 @@ def load_task_head(
         sys.path.insert(0, str(repo_path))
     payload = _checkpoint_payload(checkpoint)
     state = payload["head"]
+    if base_model is not None:
+        _load_base_state(base_model, payload["base_state"])
     head = _build_real_head(
         head_type,
         embed_dim=embed_dim,
