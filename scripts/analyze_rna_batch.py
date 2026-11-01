@@ -277,7 +277,10 @@ def run_analyze_rna_batch(
                         config=config
                     )
                     file_results["embeddings"] = embeddings_result
-                    all_embeddings.append(embeddings_result["embeddings"])
+                    file_embeddings = embeddings_result["embeddings"]
+                    if file_embeddings.ndim == 3:
+                        file_embeddings = file_embeddings[:, 0, :]
+                    all_embeddings.append(file_embeddings)
 
                 # 2. Secondary structure prediction
                 if "secondary_structure" in config["tasks"]:

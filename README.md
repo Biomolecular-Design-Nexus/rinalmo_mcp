@@ -29,7 +29,7 @@ RiNALMo MCP provides access to state-of-the-art RNA sequence analysis capabiliti
 ```
 ./
 ├── README.md               # This file
-├── env/                    # Conda environment (8-10GB)
+├── env/                    # Isolated Python venv (symlink)
 ├── src/
 │   ├── server.py           # Main MCP server with 12 tools
 │   └── jobs/               # Job management system
@@ -99,6 +99,15 @@ validation.
 
 You can use the scripts directly without MCP for local processing.
 
+For real-model commands, use the verified cache location and allowed root:
+
+```bash
+export RINALMO_ALLOWED_ROOTS=/data1024/macromnex
+export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp/pretrained
+```
+
+Mock commands do not require model weights or task checkpoints.
+
 ### Available Scripts
 
 | Script | Description | Example Runtime |
@@ -140,7 +149,8 @@ You can use the scripts directly without MCP for local processing.
   --input examples/data/demo_sequences.fasta \
   --output results/structures.npz \
   --thresholds 0.3,0.5,0.7 \
-  --batch-size 2
+  --batch-size 2 \
+  --checkpoint /data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ss_bprna_ft.pt
 ```
 
 #### RNA Classification
@@ -150,7 +160,9 @@ You can use the scripts directly without MCP for local processing.
 ./env/bin/python scripts/classify_rna_sequences.py \
   --task ncrna \
   --input examples/data/ncrna_demo.csv \
-  --output results/classification.npz
+  --output results/classification.npz \
+  --checkpoint /data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ncrna_class_0_noise_ft.pt \
+  --class-map /data1024/macromnex/evidence/rinalmo_mcp/artifacts/p2/ncrna-benchmark/class_mapping.json
 
 # Other available tasks: splice_site, expression, ribosome_loading
 ```
@@ -165,16 +177,24 @@ You can use the scripts directly without MCP for local processing.
   --max-sequences 5
 ```
 
+The real-model batch command requires `RINALMO_NCRNA_CHECKPOINT` and
+`RINALMO_CLASS_MAP_FILE` for the ncRNA task. Add `--use-mock` for a
+model-free smoke test.
+
 ---
 
 ## MCP Server Installation
 
-### Option 1: Using fastmcp (Recommended)
+### Option 1: Install with fastmcp (requires `uv`)
 
 ```bash
 # Install MCP server for Claude Code
-fastmcp install src/server.py --name RiNALMo
+command -v uv
+fastmcp install claude-code src/server.py --name RiNALMo
 ```
+
+The generated Claude launcher uses `uv run`; install `uv` first or use one of
+the direct registration options below.
 
 ### Option 2: Manual Installation for Claude Code
 
@@ -186,19 +206,30 @@ claude mcp add RiNALMo -- $(pwd)/env/bin/python $(pwd)/src/server.py
 claude mcp list
 ```
 
-### Option 3: Configure in settings.json
+### Option 3: Use an explicit MCP config file
 
-Add to `~/.claude/settings.json`:
+Create `rinalmo-mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "RiNALMo": {
-      "command": "/home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/env/bin/python",
-      "args": ["/home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/src/server.py"]
+      "type": "stdio",
+      "command": "<ABSOLUTE_PROJECT_PATH>/env/bin/python",
+      "args": ["<ABSOLUTE_PROJECT_PATH>/src/server.py"],
+      "env": {
+        "RINALMO_ALLOWED_ROOTS": "/data1024/macromnex",
+        "RINALMO_PYTHON": "<ABSOLUTE_PROJECT_PATH>/env/bin/python"
+      }
     }
   }
 }
+```
+
+Then run:
+
+```bash
+claude --mcp-config rinalmo-mcp.json --strict-mcp-config
 ```
 
 ---
@@ -275,12 +306,21 @@ Add to `~/.gemini/settings.json`:
 {
   "mcpServers": {
     "RiNALMo": {
-      "command": "/home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/env/bin/python",
-      "args": ["/home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/rinalmo_mcp/src/server.py"]
+      "command": "<ABSOLUTE_PROJECT_PATH>/env/bin/python",
+      "args": ["<ABSOLUTE_PROJECT_PATH>/src/server.py"],
+      "env": {
+        "RINALMO_ALLOWED_ROOTS": "/data1024/macromnex",
+        "RINALMO_PYTHON": "<ABSOLUTE_PROJECT_PATH>/env/bin/python"
+      },
+      "trust": true
     }
   }
 }
 ```
+
+For project-scoped configurations or headless runs, also set
+`GEMINI_CLI_TRUST_WORKSPACE=true`. `--skip-trust` only handles confirmation
+prompts and does not enable project MCP discovery by itself.
 
 ### Example Prompts
 
@@ -382,8 +422,8 @@ Run classify_rna_sequences with task "ncrna" on @examples/data/ncrna_demo.csv us
 ```
 
 **Expected Output:**
-- Class predictions for 8 sequences (classes 0-4)
-- Probability matrices [8, 5]
+- Class predictions for 8 sequences (88 Rfam class indices)
+- Probability matrices [8, 88]
 - Classification report with accuracy metrics
 
 ### Example 3: Batch Processing
@@ -469,7 +509,7 @@ Real downstream tools fail closed unless a matching fine-tuned checkpoint is
 configured:
 
 ```bash
-export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp
+export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp/pretrained
 export RINALMO_ALLOWED_ROOTS=/data1024/macromnex
 export RINALMO_SS_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ss_bprna_ft.pt
 export RINALMO_NCRNA_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_ncrna_class_0_noise_ft.pt
@@ -515,7 +555,7 @@ bash quick_setup.sh
 **Problem:** Import errors
 ```bash
 # Verify RiNALMo installation
-./env/bin/python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
+PYTHONPATH="$PWD/repo/RiNALMo" ./env/bin/python -c "from rinalmo.pretrained import get_pretrained_model; print('OK')"
 
 # Check environment
 ./env/bin/python -c "import torch, numpy; print(f'PyTorch: {torch.__version__}')"

@@ -1124,6 +1124,27 @@ class CliContractTests(unittest.TestCase):
         self.assertIsNone(bare_python.search(docs))
         self.assertNotIn("./env/bin/python -m unittest discover -s tests -v", docs)
 
+    def test_readme_commands_match_verified_runtime_contract(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp/pretrained",
+            readme,
+        )
+        self.assertNotIn(
+            "export RINALMO_MODEL_CACHE_DIR=/data1024/macromnex/cache/rinalmo_mcp\n",
+            readme,
+        )
+        self.assertIn(
+            "fastmcp install claude-code src/server.py --name RiNALMo",
+            readme,
+        )
+        self.assertNotIn("fastmcp install src/server.py --name RiNALMo", readme)
+        self.assertIn("GEMINI_CLI_TRUST_WORKSPACE=true", readme)
+        self.assertNotIn("/home/xux/", readme)
+        self.assertIn("<ABSOLUTE_PROJECT_PATH>", readme)
+        self.assertIn("Probability matrices [8, 88]", readme)
+        self.assertIn('PYTHONPATH="$PWD/repo/RiNALMo"', readme)
+
     def test_historical_reports_do_not_claim_production_readiness(self):
         reports = "\n".join(
             path.read_text(encoding="utf-8")
@@ -1264,6 +1285,28 @@ class ServerAsyncTests(unittest.TestCase):
 
 
 class BatchTaskTests(unittest.TestCase):
+    def test_batch_similarity_handles_variable_sequence_lengths(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from analyze_rna_batch import run_analyze_rna_batch
+
+        result = run_analyze_rna_batch(
+            input_dir=None,
+            input_files=[
+                ROOT / "examples/data/demo_sequences.fasta",
+                ROOT / "examples/data/ribosome_loading_demo.csv",
+            ],
+            config={
+                "tasks": ["embeddings"],
+                "use_mock": True,
+                "device": "cpu",
+                "batch_size": 2,
+                "max_sequences_per_file": 2,
+            },
+        )
+        similarity = result["similarity_analysis"]
+        self.assertIsNotNone(similarity)
+        self.assertEqual(similarity["similarity_matrix"].shape, (4, 4))
+
     def test_batch_runs_ribosome_loading_task(self):
         sys.path.insert(0, str(SCRIPTS))
         from analyze_rna_batch import run_analyze_rna_batch
