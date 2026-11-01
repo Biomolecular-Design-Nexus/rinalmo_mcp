@@ -261,6 +261,35 @@ class ModelContractTests(unittest.TestCase):
                 else:
                     self.assertNotIn("probabilities", result)
 
+    def test_ncrna_class_map_adds_class_names(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from classify_rna_sequences import run_classify_rna_sequences
+
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        path = TEST_ROOT / f"ncrna-class-map-{time.time_ns()}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "class_to_index": {
+                        f"RF{i:05d}": i for i in range(88)
+                    }
+                }
+            )
+        )
+        result = run_classify_rna_sequences(
+            task="ncrna",
+            sequences=["ACUUUGGCCA", "CCCGGU"],
+            config={
+                "use_mock": True,
+                "batch_size": 2,
+                "device": "cpu",
+                "class_map_file": str(path),
+            },
+        )
+        self.assertEqual(len(result["class_names"]), 2)
+        self.assertTrue(all(name.startswith("RF") for name in result["class_names"]))
+        self.assertEqual(result["metadata"]["class_map_file"], str(path.resolve()))
+
     def test_real_head_fails_closed_without_checkpoint(self):
         sys.path.insert(0, str(SCRIPTS))
         from lib.model_utils import load_task_head
@@ -676,21 +705,25 @@ class ConfigAndPathTests(unittest.TestCase):
                 {
                     "checkpoint_path": "/data1024/checkpoint.pt",
                     "splice_site_type": "acceptor",
+                    "class_map_file": "/data1024/classes.json",
                 }
             )
         )
         config = load_config(path)
         self.assertEqual(config["checkpoint_path"], "/data1024/checkpoint.pt")
         self.assertEqual(config["splice_site_type"], "acceptor")
+        self.assertEqual(config["class_map_file"], "/data1024/classes.json")
         self.assertNotIn("_ignored_config_keys", config)
         env_config = build_config(
             env={
                 "RINALMO_CHECKPOINT": "/data1024/env-checkpoint.pt",
                 "RINALMO_SPLICE_SITE_TYPE": "donor",
+                "RINALMO_CLASS_MAP_FILE": "/data1024/env-classes.json",
             }
         )
         self.assertEqual(env_config["checkpoint_path"], "/data1024/env-checkpoint.pt")
         self.assertEqual(env_config["splice_site_type"], "donor")
+        self.assertEqual(env_config["class_map_file"], "/data1024/env-classes.json")
 
     def test_output_paths_are_confined_to_allowed_roots(self):
         sys.path.insert(0, str(SCRIPTS))

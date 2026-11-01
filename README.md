@@ -477,6 +477,7 @@ export RINALMO_SPLICE_ACCEPTOR_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_m
 export RINALMO_SPLICE_DONOR_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_splice_donor_ft.pt
 export RINALMO_SPLICE_SITE_TYPE=donor
 export RINALMO_RIBOSOME_LOADING_CHECKPOINT=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/model/checkpoints/rinalmo_giga_mrl_ft.pt
+export RINALMO_CLASS_MAP_FILE=/data1024/macromnex/evidence/rinalmo_mcp/artifacts/p2/ncrna-benchmark/class_mapping.json
 ```
 
 Official fine-tuned weights are published at
@@ -495,6 +496,9 @@ An explicit checkpoint can also be supplied directly:
   --splice-site-type donor \
   --output results/splice_donor.npz
 ```
+
+For ncRNA, `--class-map` or `RINALMO_CLASS_MAP_FILE` converts the checkpoint's
+numeric class index into the corresponding Rfam family name.
 
 ---
 

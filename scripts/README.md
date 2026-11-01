@@ -270,6 +270,9 @@ environment variables documented in the main README. Splice-site inference also
 requires `--splice-site-type donor` or `--splice-site-type acceptor` when using
 the two official site-specific weights.
 
+For ncRNA, use `--class-map PATH` or `RINALMO_CLASS_MAP_FILE` to add Rfam family
+names alongside numeric class indices.
+
 ### Python Path Issues
 ```python
 # If import errors occur, verify repo path

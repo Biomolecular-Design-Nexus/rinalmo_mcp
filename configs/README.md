@@ -116,6 +116,9 @@ You can override specific config parameters via CLI arguments:
 }
 ```
 
+Set `RINALMO_CLASS_MAP_FILE` to a JSON mapping with a `class_to_index` object to
+add Rfam family names to ncRNA predictions.
+
 #### Batch Analysis (`batch_analysis_config.json`)
 ```json
 {

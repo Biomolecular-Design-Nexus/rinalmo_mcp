@@ -43,6 +43,7 @@ from lib.model_utils import (
     load_task_head,
     resolve_device,
 )
+from lib.path_utils import resolve_allowed_path
 
 # ==============================================================================
 # Configuration (extracted from use cases)
@@ -379,6 +380,22 @@ def run_classify_rna_sequences(
             print(f"  Accuracy: {accuracy:.4f}")
 
     # Prepare results
+    class_names = None
+    class_map_path = None
+    if task == "ncrna" and config.get("class_map_file"):
+        class_map_path = resolve_allowed_path(
+            config["class_map_file"], must_exist=True
+        )
+        raw_map = json.loads(class_map_path.read_text())
+        class_to_index = raw_map.get("class_to_index", raw_map)
+        index_to_name = {
+            int(index): str(name) for name, index in class_to_index.items()
+        }
+        class_names = [
+            index_to_name.get(int(prediction), f"class_{int(prediction)}")
+            for prediction in all_predictions
+        ]
+
     result_data = {
         "sequences": sequences,
         "predictions": all_predictions,
@@ -393,12 +410,15 @@ def run_classify_rna_sequences(
             "use_mock": use_mock,
             "processing_time": time.monotonic() - started_at,
             "performance_metrics": performance_metrics,
-            "config": config
+            "config": config,
+            "class_map_file": str(class_map_path) if class_map_path else None,
         }
     }
 
     if task == "ncrna":
         result_data["probabilities"] = np.array(all_probabilities)
+    if class_names is not None:
+        result_data["class_names"] = class_names
 
     # Add labels if provided
     if labels:
@@ -421,6 +441,7 @@ def run_classify_rna_sequences(
             if task == "ncrna"
             else {}
         ),
+        **({"class_names": class_names} if class_names is not None else {}),
         "sequences": sequences,
         "sequence_lengths": result_data["metadata"]["sequence_lengths"],
         "metadata": result_data["metadata"],
@@ -458,6 +479,8 @@ def main():
     parser.add_argument('--splice-site-type',
                        choices=['donor', 'acceptor'],
                        help='Splice-site checkpoint branch')
+    parser.add_argument('--class-map',
+                       help='JSON mapping of class index to class name')
 
     args = parser.parse_args()
 
@@ -480,6 +503,7 @@ def main():
         "use_mock": args.use_mock,
         "checkpoint_path": args.checkpoint,
         "splice_site_type": args.splice_site_type,
+        "class_map_file": args.class_map,
     }
     config = build_config(
         args.config, defaults=DEFAULT_CONFIG, explicit=explicit

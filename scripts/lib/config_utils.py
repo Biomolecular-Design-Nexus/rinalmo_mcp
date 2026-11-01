@@ -19,6 +19,7 @@ ENV_KEYS = {
     "RINALMO_USE_MOCK": ("use_mock", lambda value: value.lower() in {"1", "true", "yes"}),
     "RINALMO_CHECKPOINT": ("checkpoint_path", str),
     "RINALMO_SPLICE_SITE_TYPE": ("splice_site_type", str),
+    "RINALMO_CLASS_MAP_FILE": ("class_map_file", str),
 }
 
 IGNORED_METADATA_KEYS = {"_description", "_source"}
@@ -103,6 +104,7 @@ def _flatten(raw: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
         "max_sequences_per_file",
         "checkpoint_path",
         "splice_site_type",
+        "class_map_file",
     ):
         if key in raw and not (key == "tasks" and isinstance(raw[key], Mapping)):
             flat[key] = raw[key]
