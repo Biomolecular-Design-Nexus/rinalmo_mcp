@@ -940,6 +940,93 @@ class JobContractTests(unittest.TestCase):
         )
         self.assertFalse(marker.exists())
 
+    def test_restart_keeps_live_job_running_and_reconciles_completion(self):
+        base = TEST_ROOT / f"restart-live-{time.time_ns()}"
+        base.mkdir(parents=True, exist_ok=False)
+        jobs_dir = base / "jobs"
+        results_dir = base / "results"
+        script = base / "delayed_write.py"
+        script.write_text(
+            "import argparse, pathlib, time\n"
+            "import numpy as np\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output', required=True)\n"
+            "args = parser.parse_args()\n"
+            "time.sleep(2)\n"
+            "np.savez(args.output, value=np.array([1]))\n"
+        )
+        env = dict(os.environ)
+        env.update(
+            {
+                "PYTHONPATH": f"{SRC}:{SCRIPTS}",
+                "RINALMO_ALLOWED_ROOTS": "/data1024/macromnex",
+                "RINALMO_PYTHON": str(PYTHON),
+            }
+        )
+        launcher = (
+            "import json, sys, time\n"
+            "from pathlib import Path\n"
+            "from jobs.manager import JobManager\n"
+            "jobs_dir = Path(sys.argv[1])\n"
+            "script = Path(sys.argv[2])\n"
+            "project = Path(sys.argv[3])\n"
+            "manager = JobManager(jobs_dir=jobs_dir)\n"
+            "manager.script_root = project\n"
+            "manager.scripts_dir = project / 'scripts'\n"
+            "job_id = manager.submit_job(\n"
+            "    str(script), {'output_dir': 'results/restart-output'}\n"
+            ")['job_id']\n"
+            "deadline = time.monotonic() + 10\n"
+            "while time.monotonic() < deadline:\n"
+            "    metadata_path = jobs_dir / job_id / 'metadata.json'\n"
+            "    if metadata_path.is_file():\n"
+            "        metadata = json.loads(metadata_path.read_text())\n"
+            "        if metadata.get('pid'):\n"
+            "            print(job_id, flush=True)\n"
+            "            break\n"
+            "    time.sleep(0.05)\n"
+            "else:\n"
+            "    raise SystemExit('job did not start')\n"
+        )
+        launched = subprocess.run(
+            [
+                str(PYTHON),
+                "-c",
+                launcher,
+                str(jobs_dir),
+                str(script),
+                str(base),
+            ],
+            cwd=base,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(launched.returncode, 0, launched.stdout + launched.stderr)
+        job_id = launched.stdout.strip()
+
+        sys.path.insert(0, str(SRC))
+        from jobs.manager import JobManager
+
+        restarted = JobManager(jobs_dir=jobs_dir)
+        restarted.script_root = base
+        restarted.scripts_dir = base / "scripts"
+        status = restarted.get_job_status(job_id)
+        self.assertEqual(status["status"], "running", status)
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            status = restarted.get_job_status(job_id)
+            if status["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(status["status"], "completed", status)
+        self.assertTrue(status["output_files"])
+        self.assertTrue(
+            (results_dir / "restart-output" / "delayed_write.npz").is_file()
+        )
+
     def test_job_log_reports_compatibility_fields_and_full_line_count(self):
         manager, base = self._manager("log-fields")
         job_dir = base / "jobs" / "abcd1234"
@@ -1144,6 +1231,26 @@ class CliContractTests(unittest.TestCase):
         self.assertIn("<ABSOLUTE_PROJECT_PATH>", readme)
         self.assertIn("Probability matrices [8, 88]", readme)
         self.assertIn('PYTHONPATH="$PWD/repo/RiNALMo"', readme)
+        self.assertIn(
+            "save results to results/example1.npz with use_mock true",
+            readme,
+        )
+        self.assertNotIn(
+            "save results to results/example1/ with use_mock true",
+            readme,
+        )
+        self.assertIn(
+            "Submit batch RNA analysis with submit_batch_rna_analysis",
+            readme,
+        )
+        for path in (
+            "@examples/data/demo_sequences.fasta",
+            "@examples/data/ncrna_demo.csv",
+            "@examples/data/splice_sites_demo.csv",
+            "@examples/data/expression_demo.csv",
+            "@examples/data/ribosome_loading_demo.csv",
+        ):
+            self.assertIn(path, readme)
 
     def test_historical_reports_do_not_claim_production_readiness(self):
         reports = "\n".join(

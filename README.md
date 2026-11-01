@@ -395,7 +395,7 @@ These tools return a job_id for tracking (> 10 minutes):
 
 **Using MCP (in Claude Code):**
 ```
-Use extract_rna_embeddings to process @examples/data/demo_sequences.fasta and save results to results/example1/ with use_mock true
+Use extract_rna_embeddings to process @examples/data/demo_sequences.fasta and save results to results/example1.npz with use_mock true
 ```
 
 **Expected Output:**
@@ -442,7 +442,14 @@ Run classify_rna_sequences with task "ncrna" on @examples/data/ncrna_demo.csv us
 
 **Using MCP (in Claude Code):**
 ```
-Submit batch RNA analysis for all files in @examples/data/ with analysis_type "all" and use_mock true
+Submit batch RNA analysis with submit_batch_rna_analysis for these sequence files:
+- @examples/data/demo_sequences.fasta
+- @examples/data/ncrna_demo.csv
+- @examples/data/splice_sites_demo.csv
+- @examples/data/expression_demo.csv
+- @examples/data/ribosome_loading_demo.csv
+
+Use analysis_type "all" and mock mode
 ```
 
 **Expected Output:**

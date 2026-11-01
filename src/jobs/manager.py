@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -19,6 +20,14 @@ from lib.path_utils import (
     resolve_allowed_directory,
     resolve_allowed_path,
     validate_job_id,
+)
+
+_JOB_RUNNER = (
+    "import pathlib, subprocess, sys\n"
+    "completed = subprocess.run(sys.argv[2:])\n"
+    "pathlib.Path(sys.argv[1]).write_text("
+    "str(completed.returncode), encoding='ascii')\n"
+    "raise SystemExit(completed.returncode)\n"
 )
 
 try:
@@ -98,10 +107,99 @@ class JobManager:
                 continue
             metadata = self._load_metadata(job_dir.name)
             if metadata and metadata.get("status") in {"pending", "running"}:
-                metadata["status"] = JobStatus.FAILED.value
-                metadata["error"] = "Job was interrupted by a server restart"
-                metadata["completed_at"] = self._now()
-                self._save_metadata(job_dir.name, metadata)
+                self._reconcile_job_metadata(job_dir.name, metadata)
+
+    @staticmethod
+    def _process_start_ticks(pid: int) -> int | None:
+        """Return the Linux process start tick used to detect PID reuse."""
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+            fields = stat.rsplit(")", 1)[1].split()
+            return int(fields[19])
+        except (OSError, IndexError, ValueError):
+            return None
+
+    def _process_alive(self, pid: int, start_ticks: int | None) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        except OSError:
+            return False
+        current_ticks = self._process_start_ticks(pid)
+        if current_ticks is None:
+            return False
+        return start_ticks is None or current_ticks == start_ticks
+
+    def _reconcile_job_metadata(
+        self, job_id: str, metadata: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Reconcile a persisted running job after a server restart."""
+        with self._lock:
+            status = metadata.get("status")
+            if status not in {JobStatus.PENDING.value, JobStatus.RUNNING.value}:
+                return metadata
+            job_dir = self._job_dir(job_id)
+            exit_file = job_dir / "exit_code"
+            if exit_file.is_file():
+                try:
+                    returncode = int(exit_file.read_text(encoding="ascii").strip())
+                except (OSError, ValueError):
+                    returncode = None
+                if returncode is not None:
+                    metadata["returncode"] = returncode
+                    if returncode != 0:
+                        metadata["status"] = JobStatus.FAILED.value
+                        metadata["error"] = f"Process exited with code {returncode}"
+                    else:
+                        args = metadata.get("args") or {}
+                        output_roots = self._output_roots(job_dir, args)
+                        metadata["output_roots"] = [str(path) for path in output_roots]
+                        outputs = self._discover_outputs(
+                            *output_roots,
+                            newer_than_ns=metadata.get("started_ns"),
+                        )
+                        metadata["output_files"] = [str(path) for path in outputs]
+                        if metadata.get("require_output", True) and not outputs:
+                            metadata["status"] = JobStatus.FAILED.value
+                            metadata["error"] = (
+                                "Job completed without discovering a "
+                                "non-empty output artifact"
+                            )
+                        else:
+                            metadata["status"] = JobStatus.COMPLETED.value
+                            metadata["error"] = None
+                    metadata["completed_at"] = self._now()
+                    self._save_metadata(job_id, metadata)
+                    return metadata
+
+            pid_value = metadata.get("pid")
+            try:
+                pid = int(pid_value) if pid_value is not None else None
+            except (TypeError, ValueError):
+                pid = None
+            start_ticks_value = metadata.get("pid_start_time")
+            try:
+                start_ticks = (
+                    int(start_ticks_value)
+                    if start_ticks_value is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                start_ticks = None
+            if pid is not None and self._process_alive(pid, start_ticks):
+                return metadata
+            process = self._running_jobs.get(job_id)
+            if process is not None and process.poll() is None:
+                return metadata
+
+            metadata["status"] = JobStatus.FAILED.value
+            metadata["error"] = "Job was interrupted by a server restart"
+            metadata["completed_at"] = self._now()
+            self._save_metadata(job_id, metadata)
+            return metadata
 
     def _command_for(
         self,
@@ -135,7 +233,9 @@ class JobManager:
         skip = {"job_name", "output_dir", "output_file", "format", "use_mock"}
 
         if output_value:
-            output_dir = resolve_allowed_directory(output_value, create=True)
+            output_dir = resolve_allowed_directory(
+                self._job_path(output_value), create=True
+            )
             if is_batch:
                 output_path = output_dir
             else:
@@ -169,6 +269,11 @@ class JobManager:
 
         command.extend(["--output", str(resolve_allowed_path(output_path, must_exist=False))])
         return command
+
+    def _job_path(self, value: str | Path) -> Path:
+        """Resolve persisted relative paths against the project root."""
+        path = Path(value).expanduser()
+        return path if path.is_absolute() else self.script_root / path
 
     def submit_job(
         self,
@@ -245,9 +350,17 @@ class JobManager:
                 command = self._command_for(script_path, args, job_dir)
                 logger.info(f"Job {job_id} starting: {' '.join(command)}")
                 log_file = job_dir / "job.log"
+                exit_file = job_dir / "exit_code"
+                launcher_command = [
+                    sys.executable,
+                    "-c",
+                    _JOB_RUNNER,
+                    str(exit_file),
+                    *command,
+                ]
                 with log_file.open("w", encoding="utf-8") as log:
                     process = subprocess.Popen(
-                        command,
+                        launcher_command,
                         stdout=log,
                         stderr=subprocess.STDOUT,
                         cwd=str(self.script_root),
@@ -258,6 +371,10 @@ class JobManager:
                         start_new_session=True,
                     )
                 self._running_jobs[job_id] = process
+                metadata["pid"] = process.pid
+                metadata["pid_start_time"] = self._process_start_ticks(process.pid)
+                metadata["started_ns"] = started_ns
+                self._save_metadata(job_id, metadata)
             except Exception as exc:
                 metadata["status"] = JobStatus.FAILED.value
                 metadata["error"] = str(exc)
@@ -292,6 +409,7 @@ class JobManager:
                     metadata["error"] = "Job completed without discovering a non-empty output artifact"
                 else:
                     metadata["status"] = JobStatus.COMPLETED.value
+            metadata["returncode"] = process.returncode
         except subprocess.TimeoutExpired:
             if process is not None:
                 self._terminate(process)
@@ -316,15 +434,20 @@ class JobManager:
             with self._lock:
                 self._running_jobs.pop(job_id, None)
 
-    @staticmethod
-    def _output_roots(job_dir: Path, args: dict[str, Any]) -> list[Path]:
+    def _output_roots(
+        self, job_dir: Path, args: dict[str, Any]
+    ) -> list[Path]:
         roots = [job_dir]
         if args.get("output_dir"):
             roots.append(
-                resolve_allowed_path(args["output_dir"], must_exist=False)
+                resolve_allowed_path(
+                    self._job_path(args["output_dir"]), must_exist=False
+                )
             )
         elif args.get("output_file"):
-            resolved = resolve_allowed_path(args["output_file"], must_exist=False)
+            resolved = resolve_allowed_path(
+                self._job_path(args["output_file"]), must_exist=False
+            )
             roots.append(resolved.parent)
         return list(dict.fromkeys(roots))
 
@@ -366,10 +489,27 @@ class JobManager:
                 pass
             process.wait(timeout=5)
 
+    def _terminate_pid(self, pid: int) -> None:
+        """Terminate a detached job process group recovered after restart."""
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if self._process_start_ticks(pid) is None:
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
     def get_job_status(self, job_id: str) -> dict[str, Any]:
         metadata = self._load_metadata(job_id)
         if not metadata:
             return {"status": "error", "error": f"Job {job_id} not found"}
+        metadata = self._reconcile_job_metadata(job_id, metadata)
         result = {
             "job_id": job_id,
             "job_name": metadata.get("job_name"),
@@ -387,6 +527,7 @@ class JobManager:
         metadata = self._load_metadata(job_id)
         if not metadata:
             return {"status": "error", "error": f"Job {job_id} not found"}
+        metadata = self._reconcile_job_metadata(job_id, metadata)
         if metadata.get("status") != JobStatus.COMPLETED.value:
             return {
                 "status": "error",
@@ -464,8 +605,20 @@ class JobManager:
             metadata["completed_at"] = self._now()
             self._save_metadata(job_id, metadata)
             process = self._running_jobs.get(job_id)
+            pid_value = metadata.get("pid")
+            try:
+                pid = int(pid_value) if pid_value is not None else None
+            except (TypeError, ValueError):
+                pid = None
+            start_value = metadata.get("pid_start_time")
+            try:
+                start_ticks = int(start_value) if start_value is not None else None
+            except (TypeError, ValueError):
+                start_ticks = None
         if process is not None:
             self._terminate(process)
+        elif pid is not None and self._process_alive(pid, start_ticks):
+            self._terminate_pid(pid)
         return {"status": "success", "message": f"Job {job_id} cancelled"}
 
     def list_jobs(self, status: str | None = None) -> dict[str, Any]:
@@ -477,6 +630,7 @@ class JobManager:
                 metadata = self._load_metadata(job_dir.name)
                 if not metadata:
                     continue
+                metadata = self._reconcile_job_metadata(job_dir.name, metadata)
                 if status is None or metadata.get("status") == status:
                     jobs.append(
                         {
