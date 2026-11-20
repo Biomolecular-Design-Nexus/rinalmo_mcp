@@ -18,14 +18,22 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 SRC = ROOT / "src"
 PYTHON = Path(sys.executable)
-TEST_ROOT = Path("/data1024/macromnex/tmp/rinalmo_mcp/tests")
+TEST_ROOT = Path("/data1024/macromnex/tmp/rinalmo_mcp/tests").resolve()
+TEST_ROOT.mkdir(parents=True, exist_ok=True)
+os.environ["RINALMO_ALLOWED_ROOTS"] = os.pathsep.join(
+    ["/data1024/macromnex", "/data1030/macromnex", str(ROOT), str(TEST_ROOT)]
+)
+os.environ.setdefault("RINALMO_MODEL_CACHE_DIR", str(TEST_ROOT / "cache"))
+os.environ["RINALMO_PYTHON"] = str(PYTHON)
 
 
 def _env(*, mock: bool = True) -> dict[str, str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = f"{SRC}:{SCRIPTS}"
     env["HOME"] = "/data1024/macromnex/runtime/rinalmo_mcp/home"
-    env["RINALMO_ALLOWED_ROOTS"] = "/data1024/macromnex"
+    env["RINALMO_ALLOWED_ROOTS"] = os.pathsep.join(
+        ["/data1024/macromnex", "/data1030/macromnex", str(ROOT), str(TEST_ROOT)]
+    )
     env["RINALMO_PYTHON"] = str(PYTHON)
     if mock:
         env["RINALMO_MOCK_SEED"] = "7"
@@ -170,13 +178,13 @@ class ModelContractTests(unittest.TestCase):
         with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=False):
             self.assertFalse(model_utils._supports_flash_attention("cpu"))
             self.assertFalse(model_utils._supports_flash_attention("cuda:0"))
-        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), mock.patch.object(
-            model_utils.torch.cuda, "get_device_capability", return_value=(7, 5)
-        ):
+        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), \
+             mock.patch.object(model_utils.torch.cuda, "get_device_capability", return_value=(7, 5)), \
+             mock.patch.object(model_utils, "_flash_attention_available", return_value=True, create=True):
             self.assertFalse(model_utils._supports_flash_attention("cuda:0"))
-        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), mock.patch.object(
-            model_utils.torch.cuda, "get_device_capability", return_value=(8, 0)
-        ):
+        with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), \
+             mock.patch.object(model_utils.torch.cuda, "get_device_capability", return_value=(8, 0)), \
+             mock.patch.object(model_utils, "_flash_attention_available", return_value=True, create=True):
             self.assertTrue(model_utils._supports_flash_attention("cuda:0"))
         with mock.patch.object(model_utils.torch.cuda, "is_available", return_value=True), mock.patch.object(
             model_utils.torch.cuda, "current_device", return_value=1
@@ -184,8 +192,169 @@ class ModelContractTests(unittest.TestCase):
             model_utils.torch.cuda,
             "get_device_capability",
             side_effect=lambda index: (7, 5) if index == 1 else (8, 0),
+        ), mock.patch.object(
+            model_utils, "_flash_attention_available", return_value=True, create=True
         ):
             self.assertFalse(model_utils._supports_flash_attention("cuda"))
+
+    def test_simulated_ampere_without_flash_package_uses_standard_loader(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from lib import model_utils
+
+        class Real:
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        calls = []
+
+        def standard_loader(*, model_name, cache_dir, device):
+            calls.append((model_name, device))
+            return Real(), object()
+
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as tmp:
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "RINALMO_MODEL_CACHE_DIR": tmp,
+                    "RINALMO_ALLOWED_ROOTS": str(TEST_ROOT),
+                },
+                clear=False,
+            ), mock.patch.object(
+                model_utils.torch.cuda, "is_available", return_value=True
+            ), mock.patch.object(
+                model_utils.torch.cuda,
+                "get_device_capability",
+                return_value=(8, 0),
+            ), mock.patch.object(
+                model_utils,
+                "_flash_attention_available",
+                return_value=False,
+                create=True,
+            ), mock.patch.object(
+                model_utils,
+                "_load_standard_attention_model",
+                side_effect=standard_loader,
+            ), mock.patch.object(
+                model_utils,
+                "lazy_import_rinalmo",
+                side_effect=AssertionError("Flash loader must not be used"),
+            ):
+                model_utils._MODEL_CACHE.clear()
+                model, _ = model_utils.get_rinalmo_model(
+                    model_name="giga-v1", device="cuda:0", use_mock=False
+                )
+        self.assertIsInstance(model, Real)
+        self.assertEqual(calls, [("giga-v1", "cuda:0")])
+
+    def test_simulated_ampere_with_flash_package_uses_flash_loader(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from lib import model_utils
+
+        class Real:
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        flash_calls = []
+
+        def get_pretrained_model(*, model_name):
+            flash_calls.append(model_name)
+            return Real(), object()
+
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as tmp:
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "RINALMO_MODEL_CACHE_DIR": tmp,
+                    "RINALMO_ALLOWED_ROOTS": str(TEST_ROOT),
+                },
+                clear=False,
+            ), mock.patch.object(
+                model_utils.torch.cuda, "is_available", return_value=True
+            ), mock.patch.object(
+                model_utils.torch.cuda,
+                "get_device_capability",
+                return_value=(8, 0),
+            ), mock.patch.object(
+                model_utils,
+                "_flash_attention_available",
+                return_value=True,
+                create=True,
+            ), mock.patch.object(
+                model_utils,
+                "lazy_import_rinalmo",
+                return_value=(get_pretrained_model, object),
+            ), mock.patch.object(
+                model_utils,
+                "_load_standard_attention_model",
+                side_effect=AssertionError("Standard loader must not be used"),
+            ):
+                model_utils._MODEL_CACHE.clear()
+                model, _ = model_utils.get_rinalmo_model(
+                    model_name="giga-v1", device="cuda:0", use_mock=False
+                )
+        self.assertIsInstance(model, Real)
+        self.assertEqual(flash_calls, ["giga-v1"])
+
+    def test_t4_with_flash_package_still_uses_standard_loader(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from lib import model_utils
+
+        class Real:
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        standard_calls = []
+
+        def standard_loader(*, model_name, cache_dir, device):
+            standard_calls.append((model_name, device))
+            return Real(), object()
+
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as tmp:
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "RINALMO_MODEL_CACHE_DIR": tmp,
+                    "RINALMO_ALLOWED_ROOTS": str(TEST_ROOT),
+                },
+                clear=False,
+            ), mock.patch.object(
+                model_utils.torch.cuda, "is_available", return_value=True
+            ), mock.patch.object(
+                model_utils.torch.cuda,
+                "get_device_capability",
+                return_value=(7, 5),
+            ), mock.patch.object(
+                model_utils,
+                "_flash_attention_available",
+                return_value=True,
+                create=True,
+            ), mock.patch.object(
+                model_utils,
+                "_load_standard_attention_model",
+                side_effect=standard_loader,
+            ), mock.patch.object(
+                model_utils,
+                "lazy_import_rinalmo",
+                side_effect=AssertionError("Flash loader must not be used"),
+            ):
+                model_utils._MODEL_CACHE.clear()
+                model, _ = model_utils.get_rinalmo_model(
+                    model_name="giga-v1", device="cuda:0", use_mock=False
+                )
+        self.assertIsInstance(model, Real)
+        self.assertEqual(standard_calls, [("giga-v1", "cuda:0")])
 
     def test_flash_state_is_split_for_standard_attention(self):
         sys.path.insert(0, str(SCRIPTS))
@@ -731,7 +900,7 @@ class ConfigAndPathTests(unittest.TestCase):
 
         TEST_ROOT.mkdir(parents=True, exist_ok=True)
         allowed = resolve_allowed_path(
-            TEST_ROOT / "ok.npz", roots=["/data1024/macromnex"], must_exist=False
+            TEST_ROOT / "ok.npz", roots=[str(TEST_ROOT)], must_exist=False
         )
         self.assertEqual(allowed.name, "ok.npz")
         with self.assertRaises(ValueError):
@@ -762,6 +931,7 @@ class ConfigAndPathTests(unittest.TestCase):
 class JobContractTests(unittest.TestCase):
     def _manager(self, name: str):
         sys.path.insert(0, str(SRC))
+        sys.path.insert(0, str(SCRIPTS))
         from jobs.manager import JobManager
 
         base = TEST_ROOT / f"{name}-{time.time_ns()}"
@@ -959,7 +1129,14 @@ class JobContractTests(unittest.TestCase):
         env.update(
             {
                 "PYTHONPATH": f"{SRC}:{SCRIPTS}",
-                "RINALMO_ALLOWED_ROOTS": "/data1024/macromnex",
+                "RINALMO_ALLOWED_ROOTS": os.pathsep.join(
+                    [
+                        "/data1024/macromnex",
+                        "/data1030/macromnex",
+                        str(ROOT),
+                        str(TEST_ROOT),
+                    ]
+                ),
                 "RINALMO_PYTHON": str(PYTHON),
             }
         )
@@ -1335,7 +1512,14 @@ class ServerAsyncTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ["RINALMO_PYTHON"] = str(PYTHON)
-        os.environ["RINALMO_ALLOWED_ROOTS"] = "/data1024/macromnex"
+        os.environ["RINALMO_ALLOWED_ROOTS"] = os.pathsep.join(
+            [
+                "/data1024/macromnex",
+                "/data1030/macromnex",
+                str(ROOT),
+                str(TEST_ROOT),
+            ]
+        )
         os.environ["RINALMO_MOCK_SEED"] = "7"
         sys.path.insert(0, str(SRC))
         sys.path.insert(0, str(SCRIPTS))

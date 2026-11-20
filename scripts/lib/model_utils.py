@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import types
+import importlib
 from pathlib import Path
 from typing import Any, Tuple
 
@@ -52,6 +53,16 @@ def lazy_import_rinalmo():
         raise ImportError(f"Failed to import RiNALMo: {exc}") from exc
 
 
+def _flash_attention_available() -> bool:
+    """Return whether the FlashAttention package and CUDA extension import."""
+    try:
+        importlib.import_module("flash_attn")
+        importlib.import_module("flash_attn_2_cuda")
+    except Exception:
+        return False
+    return True
+
+
 def _supports_flash_attention(device: str) -> bool:
     """Return whether FlashAttention 2.x supports the requested CUDA device."""
     if not str(device).startswith("cuda") or not torch.cuda.is_available():
@@ -62,7 +73,10 @@ def _supports_flash_attention(device: str) -> bool:
             if ":" in str(device)
             else torch.cuda.current_device()
         )
-        return tuple(torch.cuda.get_device_capability(index)) >= (8, 0)
+        return (
+            tuple(torch.cuda.get_device_capability(index)) >= (8, 0)
+            and _flash_attention_available()
+        )
     except (IndexError, RuntimeError, ValueError):
         return False
 
