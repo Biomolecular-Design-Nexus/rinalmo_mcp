@@ -24,3 +24,8 @@ output/
 test_output/
 logs/
 test_results/
+
+# downloaded model checkpoints (13 GB, see reports/checkpoints.md)
+weights/
+# local file backups
+*.bak-*

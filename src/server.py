@@ -1,4 +1,4 @@
-"""MCP Server for RNA-FM
+"""MCP Server for RiNALMo
 
 Provides both synchronous and asynchronous (submit) APIs for RNA analysis tools.
 """
@@ -22,14 +22,14 @@ from lib.serialization_utils import prepare_result_for_mcp
 # Setup logging
 try:
     from loguru import logger
-    logger.info(f"RNA-FM MCP Server starting")
+    logger.info(f"RiNALMo MCP Server starting")
     logger.info(f"Scripts directory: {SCRIPTS_DIR}")
 except ImportError:
     import logging
     logger = logging.getLogger(__name__)
 
 # Create MCP server
-mcp = FastMCP("RNA-FM")
+mcp = FastMCP("RiNALMo")
 
 # ==============================================================================
 # Job Management Tools (for async operations)
@@ -114,16 +114,16 @@ def extract_rna_embeddings(
     config_file: Optional[str] = None
 ) -> dict:
     """
-    Extract RNA sequence embeddings using RNA-FM (fast operation for <1000 sequences).
+    Extract RNA sequence embeddings using RiNALMo (fast operation for <1000 sequences).
 
     This is suitable for extracting embeddings from small RNA sequence files.
-    For large datasets or when using real RNA-FM models, consider using
+    For large datasets or when using real RiNALMo models, consider using
     submit_rna_embeddings for background processing.
 
     Args:
         input_file: Path to FASTA file with RNA sequences
         output_file: Optional output file to save embeddings
-        use_mock: Use mock embeddings instead of RNA-FM model (faster, for testing)
+        use_mock: Use mock embeddings instead of RiNALMo model (faster, for testing)
         config_file: Optional config file path
 
     Returns:
@@ -177,14 +177,14 @@ def predict_secondary_structure(
     """
     Predict RNA secondary structure (fast operation for small datasets).
 
-    Predicts base-pairing patterns for RNA sequences using RNA-FM + ResNet
+    Predicts base-pairing patterns for RNA sequences using RiNALMo + ResNet
     or mock generation for testing.
 
     Args:
         input_file: Path to FASTA file with RNA sequences
         output_file: Optional output file to save predictions
         threshold: Base-pair probability threshold (default: 0.5)
-        use_mock: Use mock predictions instead of RNA-FM model (faster, for testing)
+        use_mock: Use mock predictions instead of RiNALMo model (faster, for testing)
         config_file: Optional config file path
 
     Returns:
@@ -239,14 +239,14 @@ def classify_rna_sequences(
     """
     Classify and cluster RNA sequences by functional families (fast operation).
 
-    Uses RNA-FM embeddings and K-means clustering to group RNA sequences
+    Uses RiNALMo embeddings and K-means clustering to group RNA sequences
     by functional similarity. Suitable for moderate-sized datasets.
 
     Args:
         task: Classification task ("ncrna", "splice_site", "expression", "ribosome_loading")
         input_file: Path to FASTA file with RNA sequences
         output_file: Optional output file to save classifications
-        use_mock: Use mock embeddings instead of RNA-FM (faster, for testing)
+        use_mock: Use mock embeddings instead of RiNALMo (faster, for testing)
         config_file: Optional config file path
 
     Returns:
@@ -306,7 +306,7 @@ def submit_rna_embeddings(
     Submit RNA embedding extraction for background processing (large datasets).
 
     This operation extracts embeddings for large datasets that may take time.
-    Suitable for hundreds of sequences or when using real RNA-FM models.
+    Suitable for hundreds of sequences or when using real RiNALMo models.
 
     Args:
         input_file: Path to FASTA file with RNA sequences
@@ -347,7 +347,7 @@ def submit_secondary_structure(
     Submit secondary structure prediction for background processing.
 
     This operation predicts secondary structures for large datasets or when
-    using real RNA-FM models that may take significant time.
+    using real RiNALMo models that may take significant time.
 
     Args:
         input_file: Path to FASTA file with RNA sequences
@@ -387,7 +387,7 @@ def submit_rna_classification(
     Submit RNA classification for background processing (large datasets).
 
     This operation classifies large RNA datasets that may take significant time,
-    especially when using real RNA-FM models for embedding extraction.
+    especially when using real RiNALMo models for embedding extraction.
 
     Args:
         task: Classification task ("ncrna", "splice_site", "expression", "ribosome_loading")
@@ -419,7 +419,7 @@ def submit_batch_rna_analysis(
     input_files: List[str],
     analysis_type: str = "all",
     output_dir: Optional[str] = None,
-    use_mock: bool = True,
+    use_mock: bool = False,
     job_name: Optional[str] = None
 ) -> dict:
     """
@@ -432,7 +432,7 @@ def submit_batch_rna_analysis(
         input_files: List of FASTA files to analyze
         analysis_type: Type of analysis - "embeddings", "structure", "classification", or "all"
         output_dir: Directory to save all outputs
-        use_mock: Use mock models for faster processing (recommended for testing)
+        use_mock: Use mock models for faster processing (testing only; default False runs the real model)
         job_name: Optional name for the batch job
 
     Returns:
@@ -456,5 +456,5 @@ def submit_batch_rna_analysis(
 # ==============================================================================
 
 if __name__ == "__main__":
-    logger.info("Starting RNA-FM MCP Server")
+    logger.info("Starting RiNALMo MCP Server")
     mcp.run()

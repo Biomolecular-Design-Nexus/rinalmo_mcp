@@ -8,14 +8,27 @@ from pathlib import Path
 from typing import Iterable
 
 
-DEFAULT_ALLOWED_ROOT = Path("/data1024/macromnex")
+# Default containment root: the MCP installation directory this file lives in
+# (<mcp_root>/scripts/lib/path_utils.py -> <mcp_root>). Portable across hosts;
+# override with RINALMO_ALLOWED_ROOTS (os.pathsep-separated) to widen it.
+DEFAULT_ALLOWED_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _default_roots() -> list[Path]:
+    """Install root plus the pretrained-weight cache, which lives under $HOME."""
+    roots = [DEFAULT_ALLOWED_ROOT]
+    cache = os.environ.get("RINALMO_MODEL_CACHE_DIR")
+    roots.append(Path(cache) if cache else Path.home() / ".cache" / "rinalmo_pretrained")
+    return roots
+
+
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
 def allowed_roots(roots: Iterable[str | Path] | None = None) -> list[Path]:
     if roots is None:
         raw = os.environ.get("RINALMO_ALLOWED_ROOTS")
-        roots = raw.split(os.pathsep) if raw else [DEFAULT_ALLOWED_ROOT]
+        roots = raw.split(os.pathsep) if raw else _default_roots()
     resolved = []
     for root in roots:
         resolved.append(Path(root).expanduser().resolve())
