@@ -1,0 +1,30 @@
+{
+  "mcp_name": "rinalmo_mcp",
+  "image": "rinalmo_mcp:latest",
+  "image_size": "not built (expected ~20 GB: ~4.5 GB env + 15.6 GB weights)",
+  "gpu": true,
+  "docker_args": ["--gpus", "all", "--ipc=host"],
+  "docker_volumes": [],
+  "weights_baked": [
+    "zenodo 15043668 rinalmo_giga_pretrained.pt -> /opt/rinalmo/pretrained/giga-v1.pt (RINALMO_MODEL_CACHE_DIR) [layer built, md5 ok]",
+    "rinalmo_giga_ss_bprna_ft.pt -> /opt/rinalmo/weights (RINALMO_SS_CHECKPOINT) [layer built, md5 ok]",
+    "rinalmo_giga_ncrna_class_0_noise_ft.pt -> /opt/rinalmo/weights (RINALMO_NCRNA_CHECKPOINT) [layer built, md5 ok]",
+    "rinalmo_giga_splice_donor_ft.pt (RINALMO_SPLICE_DONOR_CHECKPOINT) [not yet downloaded]",
+    "rinalmo_giga_splice_acceptor_ft.pt (RINALMO_SPLICE_ACCEPTOR_CHECKPOINT) [not yet downloaded]",
+    "rinalmo_giga_mrl_ft.pt (RINALMO_RIBOSOME_LOADING_CHECKPOINT) [not yet downloaded]"
+  ],
+  "smoke_test": {
+    "initialize": "not run",
+    "tools_list": 0,
+    "sync_call": {"tool": "predict_secondary_structure", "result": "not run", "evidence": ""},
+    "async_job": {"tool": "submit_secondary_structure", "result": "not run"}
+  },
+  "known_issues": [
+    "BLOCKER (environment, not the tool): the shared host disk filled up (root volume at 100%, 0-9 GB free) during the build. I stopped the build after layer 9/17 (third weight file) so it would not take the last free space from the other agents. Layers 1-9 are in the build cache, so `docker build -t rinalmo_mcp:latest .` resumes from the splice-donor download once about 40 GB is free (3 x 2.6 GB downloads, plus export and unpack of a ~20 GB image).",
+    "Weights come from Zenodo record 15043668 (the upstream gdown/Google-Drive link is avoided), each checked against the md5 from the Zenodo API, one layer per file. They total ~15.6 GB, under the 30 GB threshold, so they are baked rather than mounted.",
+    "flash-attn is not installed: scripts/lib/model_utils.py stubs flash_attn and loads the official weights through the standard-attention backend (converting fused Wqkv), even on Ampere GPUs. The upstream repo is cloned pristine at 2c2c5c1; the local repo/RiNALMo carries an uncommitted attention.py patch that the MCP code does not need.",
+    "RINALMO_ALLOWED_ROOTS=/ is set in the image because the default containment root (/app) would reject every input under the mounted $PWD.",
+    "Expression task: no official checkpoint exists (see reports/checkpoints.md), so classify_rna_sequences task=expression will keep failing with 'No fine-tuned checkpoint configured'."
+  ],
+  "status": "failed"
+}

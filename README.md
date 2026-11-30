@@ -2,6 +2,30 @@
 
 > Comprehensive RNA sequence analysis using RiNALMo (650M parameter RNA Language Model) through Model Context Protocol (MCP)
 
+## Quick Start with Docker
+
+### Approach 1: Pull Pre-built Image from GitHub
+```bash
+docker pull ghcr.io/macromnex/rinalmo_mcp:latest
+claude mcp add rinalmo -- docker run -i --rm --user `id -u`:`id -g` --gpus all --ipc=host -v `pwd`:`pwd` ghcr.io/macromnex/rinalmo_mcp:latest
+```
+
+### Approach 2: Build Docker Image Locally
+```bash
+git clone https://github.com/MacromNex/rinalmo_mcp.git
+cd rinalmo_mcp
+docker build -t rinalmo_mcp:latest .
+claude mcp add rinalmo -- docker run -i --rm --user `id -u`:`id -g` --gpus all --ipc=host -v `pwd`:`pwd` rinalmo_mcp:latest
+```
+
+**Note:** Run from your project directory; `` `pwd` `` is mounted so the server can read your inputs and write outputs.
+Use absolute paths under that directory for input and output files.
+
+The image bakes the RiNALMo giga-v1 base model and the five fine-tuned task heads from the official Zenodo
+record 15043668 (~15.6 GB) under `/opt/rinalmo`, with the `RINALMO_*_CHECKPOINT` variables preset.
+`RINALMO_ALLOWED_ROOTS=/` is set so the server accepts input paths from the mounted directory; override with
+`-e RINALMO_ALLOWED_ROOTS=...` to restrict it. Without `--gpus all` the model runs on CPU (slow).
+
 ## Table of Contents
 - [Overview](#overview)
 - [Installation](#installation)
